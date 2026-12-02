@@ -311,6 +311,8 @@ impl SimpleShaper {
             shaper: self,
             preferred_font,
             prepared_font,
+            #[cfg(feature = "ttf")]
+            harf_scratch: core::cell::RefCell::new(harfrust_shaper::HarfScratch::new()),
         }
     }
 }
@@ -319,6 +321,8 @@ pub struct PreparedSimpleShaper<'font> {
     shaper: SimpleShaper,
     preferred_font: FontInstance,
     prepared_font: Option<PreparedFont<'font>>,
+    #[cfg(feature = "ttf")]
+    harf_scratch: core::cell::RefCell<harfrust_shaper::HarfScratch>,
 }
 
 impl<'font> PreparedSimpleShaper<'font> {

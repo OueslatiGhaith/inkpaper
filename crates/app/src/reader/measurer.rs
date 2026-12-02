@@ -144,7 +144,7 @@ pub(super) struct ReaderMeasurer<'fonts> {
     images: ChapterImageMetrics,
 
     measure_cache:
-        Box<ReaderMeasureCache<READER_MEASURE_CACHE_SLOTS, READER_MEASURE_CACHE_TEXT_BYTES>>,
+        ReaderMeasureCache<READER_MEASURE_CACHE_SLOTS, READER_MEASURE_CACHE_TEXT_BYTES>,
 }
 
 impl<'fonts> ReaderMeasurer<'fonts> {
@@ -165,7 +165,7 @@ impl<'fonts> ReaderMeasurer<'fonts> {
             fonts,
             shapers,
             images,
-            measure_cache: Box::default(),
+            measure_cache: ReaderMeasureCache::default(),
         }
     }
 }

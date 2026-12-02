@@ -20,6 +20,10 @@ xtask = "run -p xtask --"
 
 [env]
 DEFMT_LOG = "debug,esp_rtos=off,esp_hal=off,esp_radio=info"
+# `hadris-fat`'s `with_cached_chain()` allocates a temporary FAT window buffer of
+# this size (default 4 MiB). Keep it small and sector-aligned for embedded RAM
+# and SD reads.
+HADRIS_FAT_CACHE_WINDOW_SIZE = "2048"
 
 [unstable]
 build-std = ["core", "alloc"]

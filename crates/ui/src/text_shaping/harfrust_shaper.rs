@@ -5,9 +5,9 @@
 //! fallback to `\u{FFFD}` / `?` for missing characters, keeping default-ignorables and
 //! combining marks attached to their base's font), then shaped with `harfrust`.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{string::String, sync::Arc, vec::Vec};
 
-use harfrust::{Buffer, BufferFlags, Direction, Script, ShapeOptions, ShaperFont};
+use harfrust::{Buffer, BufferFlags, Direction, Script, ShapeOptions, ShapePlan, ShaperFont};
 
 use crate::{FontInstance, FontRegistry, GlyphId, Offset, PreparedFont, ShapeSummary, px};
 
@@ -18,6 +18,61 @@ use super::{
     logical::DEFAULT_IGNORABLES,
     marks::extends_cluster,
 };
+
+pub(super) struct HarfScratch {
+    buffer: Buffer,
+    items: Vec<(char, usize)>,
+    sub_runs: Vec<SubRun>,
+    combined_scratch: String,
+    /// Last-used compiled plan for lock-free reuse across consecutive calls.
+    last_plan: Option<(FontInstance, Direction, Option<Script>, Arc<ShapePlan>)>,
+}
+
+impl HarfScratch {
+    pub(super) fn new() -> Self {
+        let mut buffer = Buffer::new();
+        buffer.set_flags(BufferFlags::REMOVE_DEFAULT_IGNORABLES);
+
+        Self {
+            buffer,
+            items: Vec::new(),
+            sub_runs: Vec::new(),
+            combined_scratch: String::new(),
+            last_plan: None,
+        }
+    }
+}
+
+fn resolve_cached_plan<'a, const FONTS: usize>(
+    registry: &FontRegistry<'_, FONTS>,
+    prepared_font: Option<&PreparedFont<'_>>,
+    font_instance: FontInstance,
+    harf_font: &harfrust::Font,
+    direction: Direction,
+    script: Option<Script>,
+    last_plan: &'a mut Option<(FontInstance, Direction, Option<Script>, Arc<ShapePlan>)>,
+) -> &'a ShapePlan {
+    let matches = last_plan.as_ref().is_some_and(|(inst, dir, scr, _)| {
+        *inst == font_instance && *dir == direction && *scr == script
+    });
+
+    if !matches {
+        let plan = if let Some(prepared) = prepared_font
+            && prepared.instance() == font_instance
+        {
+            prepared.harfrust_shape_plan(direction, script)
+        } else {
+            registry
+                .resolve_instance(font_instance)
+                .and_then(|resolved| resolved.harfrust_shape_plan(direction, script))
+        }
+        .unwrap_or_else(|| Arc::new(ShapePlan::new(harf_font, direction, script, None, &[])));
+
+        *last_plan = Some((font_instance, direction, script, plan));
+    }
+
+    &last_plan.as_ref().expect("just populated").3
+}
 
 struct SubRun {
     font: FontInstance,
@@ -55,12 +110,7 @@ impl<'font> PreparedSimpleShaper<'font> {
             return Some(Ok(ShapeSummary::new(0, px(0))));
         }
 
-        let mut buffer = Buffer::new();
-        buffer.set_flags(BufferFlags::REMOVE_DEFAULT_IGNORABLES);
-
-        let mut items: Vec<(char, usize)> = Vec::new();
-        let mut sub_runs: Vec<SubRun> = Vec::new();
-        let mut combined_scratch = String::new();
+        let mut scratch = self.harf_scratch.borrow_mut();
         let mut glyph_count = 0usize;
         let mut total_advance = px(0);
 
@@ -71,7 +121,15 @@ impl<'font> PreparedSimpleShaper<'font> {
                 continue;
             }
 
-            let slice = slice_for_run(text, suffix, start, end, &mut combined_scratch);
+            let HarfScratch {
+                buffer,
+                items,
+                sub_runs,
+                combined_scratch,
+                last_plan,
+            } = &mut *scratch;
+
+            let slice = slice_for_run(text, suffix, start, end, combined_scratch);
 
             items.clear();
             sub_runs.clear();
@@ -81,8 +139,8 @@ impl<'font> PreparedSimpleShaper<'font> {
                 self.prepared_font.as_ref(),
                 slice,
                 start,
-                &mut items,
-                &mut sub_runs,
+                items,
+                sub_runs,
             );
 
             let sub_run_indices = 0..sub_runs.len();
@@ -94,9 +152,10 @@ impl<'font> PreparedSimpleShaper<'font> {
                         size_px,
                         text,
                         &sub_runs[index],
-                        &items,
+                        items,
                         true,
-                        &mut buffer,
+                        buffer,
+                        last_plan,
                         &mut glyph_count,
                         &mut total_advance,
                         &mut visit,
@@ -110,9 +169,10 @@ impl<'font> PreparedSimpleShaper<'font> {
                         size_px,
                         text,
                         &sub_runs[index],
-                        &items,
+                        items,
                         false,
-                        &mut buffer,
+                        buffer,
+                        last_plan,
                         &mut glyph_count,
                         &mut total_advance,
                         &mut visit,
@@ -286,6 +346,7 @@ fn shape_sub_run<const FONTS: usize>(
     items: &[(char, usize)],
     right_to_left: bool,
     buffer: &mut Buffer,
+    last_plan: &mut Option<(FontInstance, Direction, Option<Script>, Arc<ShapePlan>)>,
     glyph_count: &mut usize,
     total_advance: &mut crate::Pixels,
     visit: &mut impl FnMut(ShapedGlyph),
@@ -343,7 +404,19 @@ fn shape_sub_run<const FONTS: usize>(
     let scale_26_6 = i32::from(size_px) << 6;
     let shaper_font = ShaperFont::new(harf_font).with_scale(scale_26_6);
 
-    if harfrust::shape(&shaper_font, buffer, ShapeOptions::default()).is_err() {
+    let direction = buffer.direction();
+    let script = buffer.script();
+    let plan = resolve_cached_plan(
+        registry,
+        prepared_font,
+        sub_run.font,
+        harf_font,
+        direction,
+        script,
+        last_plan,
+    );
+
+    if harfrust::shape(&shaper_font, buffer, ShapeOptions::new().plan(Some(plan))).is_err() {
         return;
     }
 

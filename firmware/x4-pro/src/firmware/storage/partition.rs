@@ -48,10 +48,6 @@ where
         }
     }
 
-    pub(super) fn into_inner(self) -> D {
-        self.device
-    }
-
     fn len_bytes(&self) -> u64 {
         self.sector_count as u64 * SECTOR_SIZE as u64
     }

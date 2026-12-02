@@ -1,5 +1,7 @@
 use alloc::vec::Vec;
 
+use aligned::{A4, Aligned};
+use block_device_driver::BlockDevice as RawBlockDevice;
 use defmt::debug;
 use embassy_sync::{
     blocking_mutex::raw::CriticalSectionRawMutex, mutex::Mutex, signal::Signal,
@@ -126,28 +128,93 @@ impl MmcBus for SendSlot {
 }
 
 pub(super) type SdCard = BlockDevice<Card, SendSlot, Delay, SECTOR_SIZE>;
-pub(super) type MountedVolume = FatVolume<SdPartition<SdCard>>;
+
+#[derive(Debug)]
+pub(super) enum SharedSdCardError {
+    Detached,
+    Card(#[allow(dead_code)] <SdCard as RawBlockDevice<SECTOR_SIZE>>::Error),
+}
+
+static SD_CARD: Mutex<CriticalSectionRawMutex, Option<SdCard>> = Mutex::new(None);
+
+/// Handle to the single mounted `SdCard` stored in `SD_CARD`.
+///
+/// Keeping the card outside `FatVolume` lets `FatVolume` live in a `StaticCell`
+/// (`&'static MountedVolume`) so `OpenRandomAccessFile` can hold a persistent
+/// `FileReader<'static, _>` with a cached cluster chain, while USB Drive and
+/// shutdown can still reclaim and drop the underlying `SdCard`.
+pub(super) struct SharedSdCard;
+
+impl RawBlockDevice<SECTOR_SIZE> for SharedSdCard {
+    type Error = SharedSdCardError;
+    type Align = A4;
+
+    async fn read(
+        &mut self,
+        block_address: u32,
+        data: &mut [Aligned<Self::Align, [u8; SECTOR_SIZE]>],
+    ) -> Result<(), Self::Error> {
+        let mut guard = SD_CARD.lock().await;
+        let card = guard.as_mut().ok_or(SharedSdCardError::Detached)?;
+        card.read(block_address, data)
+            .await
+            .map_err(SharedSdCardError::Card)
+    }
+
+    async fn write(
+        &mut self,
+        block_address: u32,
+        data: &[Aligned<Self::Align, [u8; SECTOR_SIZE]>],
+    ) -> Result<(), Self::Error> {
+        let mut guard = SD_CARD.lock().await;
+        let card = guard.as_mut().ok_or(SharedSdCardError::Detached)?;
+        card.write(block_address, data)
+            .await
+            .map_err(SharedSdCardError::Card)
+    }
+
+    async fn size(&mut self) -> Result<u64, Self::Error> {
+        let mut guard = SD_CARD.lock().await;
+        let card = guard.as_mut().ok_or(SharedSdCardError::Detached)?;
+        card.size().await.map_err(SharedSdCardError::Card)
+    }
+}
+
+pub(super) type MountedVolume = FatVolume<SdPartition<SharedSdCard>>;
 
 pub(super) struct MountedStorage {
-    filesystem: MountedVolume,
+    filesystem: &'static MountedVolume,
     // Least recently read first.
-    open_random_access: Vec<OpenRandomAccessFile>,
+    open_random_access: Vec<OpenRandomAccessFile<'static, SdPartition<SharedSdCard>>>,
     last_handle: u32,
 }
 
+// SAFETY: `FatVolume` is `Send` and only `!Sync` because `Fat32FsExt` caches
+// FSInfo counters in `Cell<u32>`. `MOUNTED_VOLUME` is exclusively handed to
+// this single `MountedStorage` inside the `STORAGE` mutex (no other references
+// exist), so `filesystem` and every `FileReader<'static, _>` derived from it
+// are strictly serialized by `STORAGE.lock().await` and never accessed
+// concurrently across cores.
+unsafe impl Send for MountedStorage {}
+
 impl MountedStorage {
-    pub(super) fn new(filesystem: MountedVolume) -> Self {
+    pub(super) fn new(filesystem: &'static MountedVolume) -> Self {
         Self {
             filesystem,
             open_random_access: Vec::new(),
             last_handle: 0,
         }
     }
+}
 
-    pub(super) fn into_card(self) -> SdCard {
-        drop(self.open_random_access);
-        self.filesystem.into_inner().into_inner()
-    }
+pub(super) async fn attach_sd_card(card: SdCard) -> SharedSdCard {
+    let mut guard = SD_CARD.lock().await;
+    *guard = Some(card);
+    SharedSdCard
+}
+
+pub(super) async fn detach_sd_card() -> Option<SdCard> {
+    SD_CARD.lock().await.take()
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -182,7 +249,7 @@ pub async fn list_directory(path: &str) -> Result<Vec<StorageEntry>, StorageErro
         return Err(StorageError::Unavailable);
     };
 
-    filesystem::list_directory(&mounted.filesystem, path).await
+    filesystem::list_directory(mounted.filesystem, path).await
 }
 
 pub async fn open_random_access(path: &str) -> Result<RandomAccessHandle, StorageError> {
@@ -192,7 +259,7 @@ pub async fn open_random_access(path: &str) -> Result<RandomAccessHandle, Storag
     };
 
     let id = next_handle(&mut mounted.last_handle);
-    let file = OpenRandomAccessFile::open(&mounted.filesystem, path, id).await?;
+    let file = OpenRandomAccessFile::open(mounted.filesystem, path, id).await?;
     let handle = file.handle();
 
     if mounted.open_random_access.len() == MAX_OPEN_RANDOM_ACCESS {
@@ -223,7 +290,7 @@ pub async fn read_random_access_into(
     };
 
     let result = mounted.open_random_access[index]
-        .read_exact_at(&mounted.filesystem, offset, buffer)
+        .read_exact_at(offset, buffer)
         .await;
 
     // Most recently read last.
@@ -239,7 +306,7 @@ pub async fn read_file(path: &str, max_bytes: usize) -> Result<Vec<u8>, StorageE
         return Err(StorageError::Unavailable);
     };
 
-    filesystem::read_file(&mounted.filesystem, path, max_bytes).await
+    filesystem::read_file(mounted.filesystem, path, max_bytes).await
 }
 
 pub async fn load_state(name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, StorageError> {
@@ -252,7 +319,7 @@ pub async fn load_state(name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>,
         return Err(StorageError::Unavailable);
     };
 
-    state::load_state(&mounted.filesystem, name, max_bytes).await
+    state::load_state(mounted.filesystem, name, max_bytes).await
 }
 
 pub async fn save_state(name: &str, bytes: &[u8]) -> Result<(), StorageError> {
@@ -265,7 +332,7 @@ pub async fn save_state(name: &str, bytes: &[u8]) -> Result<(), StorageError> {
         return Err(StorageError::Unavailable);
     };
 
-    state::save_state(&mounted.filesystem, name, bytes).await
+    state::save_state(mounted.filesystem, name, bytes).await
 }
 
 pub async fn enter_usb_drive_and_wait() -> bool {
@@ -284,7 +351,7 @@ pub(super) fn signal_ready(ready: bool) {
     READY.signal(ready);
 }
 
-pub(super) async fn publish_mounted(filesystem: MountedVolume) {
+pub(super) async fn publish_mounted(filesystem: &'static MountedVolume) {
     let mut guard = STORAGE.lock().await;
     *guard = StorageState::Mounted(MountedStorage::new(filesystem));
     drop(guard);
@@ -298,7 +365,10 @@ pub(super) async fn take_mounted_for_usb_drive() -> Option<SdCard> {
     drop(guard);
 
     match previous {
-        StorageState::Mounted(mounted) => Some(mounted.into_card()),
+        StorageState::Mounted(mounted) => {
+            drop(mounted);
+            detach_sd_card().await
+        }
         _ => None,
     }
 }
@@ -311,6 +381,9 @@ pub(super) async fn mark_unavailable() {
 pub(super) async fn teardown_for_shutdown() {
     let mut guard = STORAGE.lock().await;
     *guard = StorageState::Shutdown;
+    drop(guard);
+
+    drop(detach_sd_card().await);
 }
 
 pub(super) async fn wait_lifecycle_command() -> LifecycleCommand {

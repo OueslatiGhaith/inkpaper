@@ -21,9 +21,10 @@ use crate::firmware::{
         cache::SectorCache,
         partition::{Partition, SECTOR_SIZE, SdPartition, find_fat_partition},
         service::{
-            LifecycleCommand, SdCard, SendSlot, ack_shutdown, ack_usb_drive, mark_unavailable,
-            publish_mounted, signal_ready, take_mounted_for_usb_drive, teardown_for_shutdown,
-            wait_lifecycle_command, wait_unavailable_shutdown, wait_usb_drive_shutdown,
+            LifecycleCommand, MountedVolume, SdCard, SendSlot, ack_shutdown, ack_usb_drive,
+            attach_sd_card, detach_sd_card, mark_unavailable, publish_mounted, signal_ready,
+            take_mounted_for_usb_drive, teardown_for_shutdown, wait_lifecycle_command,
+            wait_unavailable_shutdown, wait_usb_drive_shutdown,
         },
     },
     usb_mass_storage::{self, UsbMassStorageExit},
@@ -43,6 +44,7 @@ static SD_CONTROLLER: StaticCell<SdHostController<'static>> = StaticCell::new();
 /// PSRAM) can transfer directly into the cache slots without moving a 4 KiB
 /// buffer by value through `run_storage`'s async state machine and Core 1 stack.
 static SECTOR_CACHE: ConstStaticCell<SectorCache> = ConstStaticCell::new(SectorCache::new());
+static MOUNTED_VOLUME: StaticCell<MountedVolume> = StaticCell::new();
 
 #[embassy_executor::task]
 pub async fn storage_task(
@@ -166,17 +168,19 @@ async fn run_storage(
         }
     };
 
+    let shared_card = attach_sd_card(card).await;
     let partition_device = SdPartition::new(
-        card,
+        shared_card,
         partition.first_lba,
         partition.sectors,
         SECTOR_CACHE.take(),
     );
 
     let filesystem = match FatVolume::open(partition_device).await {
-        Ok(filesystem) => filesystem,
+        Ok(filesystem) => MOUNTED_VOLUME.init(filesystem),
         Err(error) => {
             warn!("FAT mount failed: {:?}", error);
+            drop(detach_sd_card().await);
             serve_unavailable(sd_power).await;
             return;
         }

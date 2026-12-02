@@ -442,6 +442,17 @@ pub trait FontFace {
         None
     }
 
+    #[cfg(feature = "ttf")]
+    #[doc(hidden)]
+    fn harfrust_shape_plan(
+        &self,
+        _properties: FontProperties,
+        _direction: harfrust::Direction,
+        _script: Option<harfrust::Script>,
+    ) -> Option<alloc::sync::Arc<harfrust::ShapePlan>> {
+        None
+    }
+
     /// resolve one unicode scalar value to a font-local glyph.
     fn glyph_id(&self, character: char) -> Option<GlyphId>;
 
@@ -747,6 +758,16 @@ impl<'font> ResolvedFont<'font> {
         self.face.harfrust_font(self.properties())
     }
 
+    #[cfg(feature = "ttf")]
+    pub(crate) fn harfrust_shape_plan(
+        self,
+        direction: harfrust::Direction,
+        script: Option<harfrust::Script>,
+    ) -> Option<alloc::sync::Arc<harfrust::ShapePlan>> {
+        self.face
+            .harfrust_shape_plan(self.properties(), direction, script)
+    }
+
     pub(crate) fn prepare(self) -> PreparedFont<'font> {
         let source = self.face.prepare(self.properties());
 
@@ -781,6 +802,15 @@ impl PreparedFont<'_> {
             PreparedFontKind::Unprepared(_) => None,
             PreparedFontKind::Ttf(font) => font.harfrust_font(),
         }
+    }
+
+    #[cfg(feature = "ttf")]
+    pub(crate) fn harfrust_shape_plan(
+        &self,
+        direction: harfrust::Direction,
+        script: Option<harfrust::Script>,
+    ) -> Option<alloc::sync::Arc<harfrust::ShapePlan>> {
+        self.resolved.harfrust_shape_plan(direction, script)
     }
 
     pub(crate) fn glyph_id_and_advance(

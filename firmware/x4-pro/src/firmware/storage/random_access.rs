@@ -1,5 +1,5 @@
 use defmt::warn;
-use hadris_fat::r#async::{FatVolume, FatVolumeReadExt, FileEntry};
+use hadris_fat::r#async::{FatVolume, read::FileReader};
 use hadris_io::{
     SeekFrom,
     r#async::{Read as HadrisRead, Seek as HadrisSeek},
@@ -7,21 +7,24 @@ use hadris_io::{
 
 use super::types::{RandomAccessHandle, StorageError};
 
-pub(super) struct OpenRandomAccessFile {
+pub(super) struct OpenRandomAccessFile<'a, D>
+where
+    D: HadrisRead + HadrisSeek<Error = <D as HadrisRead>::Error>,
+{
     handle: RandomAccessHandle,
-    entry: FileEntry,
+    reader: FileReader<'a, D>,
 }
 
-impl OpenRandomAccessFile {
-    pub(super) async fn open<D>(
-        filesystem: &FatVolume<D>,
+impl<'a, D> OpenRandomAccessFile<'a, D>
+where
+    D: HadrisRead + HadrisSeek<Error = <D as HadrisRead>::Error>,
+{
+    pub(super) async fn open(
+        filesystem: &'a FatVolume<D>,
         path: &str,
         id: u32,
-    ) -> Result<Self, StorageError>
-    where
-        D: HadrisRead + HadrisSeek<Error = <D as HadrisRead>::Error>,
-    {
-        let entry = filesystem.open_path(path).await.map_err(|error| {
+    ) -> Result<Self, StorageError> {
+        let reader = filesystem.open_file_path(path).await.map_err(|error| {
             warn!(
                 "random-access file open failed path={} error={:?}",
                 path, error,
@@ -30,29 +33,32 @@ impl OpenRandomAccessFile {
             StorageError::Io
         })?;
 
-        if entry.is_directory() {
-            warn!("random-access open rejected directory path={}", path);
-            return Err(StorageError::Io);
-        }
+        // Cache the FAT cluster chain once on open so random forward/backward
+        // seeks (ZIP central directory, EPUB chapters/images, dictionaries)
+        // index the chain in O(1) without re-walking the FAT from cluster 0.
+        let reader = reader.with_cached_chain().await.map_err(|error| {
+            warn!(
+                "random-access cluster chain load failed path={} error={:?}",
+                path, error,
+            );
 
-        let handle = RandomAccessHandle::new(id, entry.len() as u64);
+            StorageError::Io
+        })?;
 
-        Ok(Self { handle, entry })
+        let handle = RandomAccessHandle::new(id, reader.size() as u64);
+
+        Ok(Self { handle, reader })
     }
 
     pub(super) const fn handle(&self) -> RandomAccessHandle {
         self.handle
     }
 
-    pub(super) async fn read_exact_at<D>(
-        &self,
-        filesystem: &FatVolume<D>,
+    pub(super) async fn read_exact_at(
+        &mut self,
         offset: u64,
         buffer: &mut [u8],
-    ) -> Result<(), StorageError>
-    where
-        D: HadrisRead + HadrisSeek<Error = <D as HadrisRead>::Error>,
-    {
+    ) -> Result<(), StorageError> {
         let len_u64 = u64::try_from(buffer.len()).map_err(|_| StorageError::OutOfBounds)?;
         let end = offset
             .checked_add(len_u64)
@@ -66,12 +72,7 @@ impl OpenRandomAccessFile {
             return Ok(());
         }
 
-        let mut reader = filesystem.read_file(&self.entry).map_err(|error| {
-            warn!("random-access reader open failed error={:?}", error);
-            StorageError::Io
-        })?;
-
-        reader
+        self.reader
             .seek(SeekFrom::Start(offset))
             .await
             .map_err(|error| {
@@ -81,7 +82,7 @@ impl OpenRandomAccessFile {
 
         let mut read = 0usize;
         while read < buffer.len() {
-            let count = reader.read(&mut buffer[read..]).await.map_err(|error| {
+            let count = self.reader.read(&mut buffer[read..]).await.map_err(|error| {
                 warn!("random-access read failed error={:?}", error);
                 StorageError::Io
             })?;

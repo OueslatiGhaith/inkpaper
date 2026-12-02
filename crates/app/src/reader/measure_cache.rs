@@ -1,7 +1,9 @@
+use alloc::{boxed::Box, vec};
+
 use inkpaper_epub::{BlockKind, FontStyle, FontWeight};
 use inkpaper_reader::TextStyle;
 
-pub(super) const READER_MEASURE_CACHE_SLOTS: usize = 64;
+pub(super) const READER_MEASURE_CACHE_SLOTS: usize = 1024;
 pub(super) const READER_MEASURE_CACHE_TEXT_BYTES: usize = 32;
 const MAX_PROBE_DISTANCE: usize = 4;
 
@@ -40,7 +42,7 @@ impl<const TEXT_BYTES: usize> ReaderMeasureCacheEntry<TEXT_BYTES> {
 }
 
 pub(super) struct ReaderMeasureCache<const SLOTS: usize, const TEXT_BYTES: usize> {
-    slots: [Option<ReaderMeasureCacheEntry<TEXT_BYTES>>; SLOTS],
+    slots: Box<[Option<ReaderMeasureCacheEntry<TEXT_BYTES>>]>,
     evict_cursor: u8,
 }
 
@@ -59,7 +61,7 @@ impl<const SLOTS: usize, const TEXT_BYTES: usize> Default
         );
 
         Self {
-            slots: [None; SLOTS],
+            slots: vec![None; SLOTS].into_boxed_slice(),
             evict_cursor: 0,
         }
     }

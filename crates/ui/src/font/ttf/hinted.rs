@@ -111,6 +111,17 @@ struct HintingCache {
     harf_base: Option<harfrust::Font>,
     /// most recently used weight-varied `harfrust::Font`
     harf_varied: Option<(FontWeight, harfrust::Font)>,
+    /// compiled `harfrust::ShapePlan` entries, most recently used last
+    shape_plans: Vec<CachedShapePlan>,
+}
+
+const MAX_SHAPE_PLANS: usize = 8;
+
+struct CachedShapePlan {
+    weight: FontWeight,
+    direction: harfrust::Direction,
+    script: Option<harfrust::Script>,
+    plan: Arc<harfrust::ShapePlan>,
 }
 
 struct Instances {
@@ -147,7 +158,57 @@ impl HintingCache {
             last_outline: None,
             harf_base: None,
             harf_varied: None,
+            shape_plans: Vec::new(),
         }
+    }
+
+    fn harfrust_shape_plan(
+        cache: &spin::Mutex<Self>,
+        make_blob: impl FnOnce() -> harfrust::font::Blob,
+        face_index: u32,
+        properties: FontProperties,
+        direction: harfrust::Direction,
+        script: Option<harfrust::Script>,
+    ) -> Option<Arc<harfrust::ShapePlan>> {
+        let weight = properties.weight();
+
+        {
+            let state = cache.lock();
+            if let Some(entry) = state.shape_plans.iter().find(|entry| {
+                entry.weight == weight && entry.direction == direction && entry.script == script
+            }) {
+                return Some(Arc::clone(&entry.plan));
+            }
+        }
+
+        let font = Self::harfrust_font(cache, make_blob, face_index, properties)?;
+        let compiled = Arc::new(harfrust::ShapePlan::new(
+            &font,
+            direction,
+            script,
+            None,
+            &[],
+        ));
+
+        let mut state = cache.lock();
+        if let Some(entry) = state.shape_plans.iter().find(|entry| {
+            entry.weight == weight && entry.direction == direction && entry.script == script
+        }) {
+            return Some(Arc::clone(&entry.plan));
+        }
+
+        if state.shape_plans.len() >= MAX_SHAPE_PLANS {
+            state.shape_plans.remove(0);
+        }
+
+        state.shape_plans.push(CachedShapePlan {
+            weight,
+            direction,
+            script,
+            plan: Arc::clone(&compiled),
+        });
+
+        Some(compiled)
     }
 
     fn harfrust_font(
@@ -563,6 +624,22 @@ impl FontFace for HintedTtfFont<'static> {
         )
     }
 
+    fn harfrust_shape_plan(
+        &self,
+        properties: FontProperties,
+        direction: harfrust::Direction,
+        script: Option<harfrust::Script>,
+    ) -> Option<Arc<harfrust::ShapePlan>> {
+        HintingCache::harfrust_shape_plan(
+            &self.cache,
+            || harfrust::font::Blob::Static(self.font.data().bytes()),
+            self.font.face_index(),
+            properties,
+            direction,
+            script,
+        )
+    }
+
     fn glyph_id(&self, character: char) -> Option<GlyphId> {
         self.font.glyph_id(character)
     }
@@ -643,6 +720,25 @@ impl<D: AsRef<[u8]> + Send + Sync + 'static> FontFace for HintedOwnedTtfFont<D> 
             },
             self.face_index,
             properties,
+        )
+    }
+
+    fn harfrust_shape_plan(
+        &self,
+        properties: FontProperties,
+        direction: harfrust::Direction,
+        script: Option<harfrust::Script>,
+    ) -> Option<Arc<harfrust::ShapePlan>> {
+        HintingCache::harfrust_shape_plan(
+            &self.cache,
+            || {
+                let shared: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::<D>::clone(&self.data);
+                harfrust::font::Blob::Shared(shared)
+            },
+            self.face_index,
+            properties,
+            direction,
+            script,
         )
     }
 
