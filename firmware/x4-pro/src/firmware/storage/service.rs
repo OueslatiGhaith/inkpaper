@@ -150,8 +150,6 @@ impl MountedStorage {
     }
 }
 
-/// Inline in static internal DRAM so `SdPartition`'s sector buffer stays
-/// reachable by ESP32-S3 SDHOST IDMAC (which cannot DMA into PSRAM).
 #[allow(clippy::large_enum_variant)]
 pub(super) enum StorageState {
     Unavailable,

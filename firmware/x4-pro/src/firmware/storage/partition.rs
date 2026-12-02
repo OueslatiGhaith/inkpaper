@@ -26,20 +26,25 @@ pub(super) struct SdPartition<D> {
     first_lba: u32,
     sector_count: u32,
     position: u64,
-    cache: SectorCache,
+    cache: &'static mut SectorCache,
 }
 
 impl<D> SdPartition<D>
 where
     D: RawBlockDevice<SECTOR_SIZE, Align = A4>,
 {
-    pub(super) fn new(device: D, first_lba: u32, sector_count: u32) -> Self {
+    pub(super) fn new(
+        device: D,
+        first_lba: u32,
+        sector_count: u32,
+        cache: &'static mut SectorCache,
+    ) -> Self {
         Self {
             device,
             first_lba,
             sector_count,
             position: 0,
-            cache: SectorCache::new(),
+            cache,
         }
     }
 

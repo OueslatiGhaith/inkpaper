@@ -13,11 +13,12 @@ use esp_hal::{
 };
 use hadris_fat::r#async::FatVolume;
 use sdio::{BlockDevice, sd::Card};
-use static_cell::StaticCell;
+use static_cell::{ConstStaticCell, StaticCell};
 
 use crate::firmware::{
     power::SdPower,
     storage::{
+        cache::SectorCache,
         partition::{Partition, SECTOR_SIZE, SdPartition, find_fat_partition},
         service::{
             LifecycleCommand, SdCard, SendSlot, ack_shutdown, ack_usb_drive, mark_unavailable,
@@ -38,6 +39,10 @@ const POWER_SETTLE_MS: u64 = 120;
 const USB_RESTART_SETTLE_MS: u64 = 20;
 
 static SD_CONTROLLER: StaticCell<SdHostController<'static>> = StaticCell::new();
+/// Held in static internal DRAM so ESP32-S3 SDHOST IDMAC (which cannot DMA into
+/// PSRAM) can transfer directly into the cache slots without moving a 4 KiB
+/// buffer by value through `run_storage`'s async state machine and Core 1 stack.
+static SECTOR_CACHE: ConstStaticCell<SectorCache> = ConstStaticCell::new(SectorCache::new());
 
 #[embassy_executor::task]
 pub async fn storage_task(
@@ -161,7 +166,12 @@ async fn run_storage(
         }
     };
 
-    let partition_device = SdPartition::new(card, partition.first_lba, partition.sectors);
+    let partition_device = SdPartition::new(
+        card,
+        partition.first_lba,
+        partition.sectors,
+        SECTOR_CACHE.take(),
+    );
 
     let filesystem = match FatVolume::open(partition_device).await {
         Ok(filesystem) => filesystem,

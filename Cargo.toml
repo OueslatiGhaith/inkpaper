@@ -37,3 +37,9 @@ debug = 2
 strip = "none"
 lto = "fat"
 codegen-units = 1
+
+# `xtensa-lx-rt 0.23.0` splits `Reset` across separate `global_asm!` blocks, which
+# Rust 1.99+ reorders so `Reset` falls through into `__default_naked_exception`.
+# Remove once a crates.io release after 0.23.0 includes esp-rs/esp-hal#6497.
+[patch.crates-io]
+xtensa-lx-rt = { git = "https://github.com/esp-rs/esp-hal", rev = "8a70d09fe0" }
