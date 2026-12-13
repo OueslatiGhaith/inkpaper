@@ -39,6 +39,18 @@ x4-flash:
     cargo +inkpaper-esp build -p {{firmware_package}} --target {{x4_pro_target}} --profile firmware
     probe-rs download --chip esp32s3 {{firmware_elf}} --preverify --start
 
+x4-control:
+    cargo +inkpaper-esp build -p {{firmware_package}} \
+        --target {{x4_pro_target}} \
+        --profile profiling \
+        --features trace,control
+    probe-rs run \
+        --chip=esp32s3 \
+        --preverify \
+        --always-print-stacktrace \
+        --log-format '{t:dimmed} {L:severity:bold} {s:werror}\n\t{fff:dimmed}:{l:dimmed}' \
+        "{{profiling_elf}}"
+
 x4-trace output="target/perf/latest.trace":
     mkdir -p target/perf/trace-history
     if [[ -f "{{output}}" ]]; then \
