@@ -4,8 +4,6 @@ use ssd1677::{GDEQ0426T82, Ssd1677};
 use uc8xxx::{UC8179_X4_PRO_800X480, UC8279_X4_PRO_800X480, Uc8xxx};
 use xteink_display_probe::Controller;
 
-#[cfg(feature = "trace")]
-use crate::firmware::perf::ProfiledEpdBus;
 use crate::firmware::{
     framebuffer::FramebufferStorage,
     presenter::{FrameUpdate, PresentationMode},
@@ -84,11 +82,6 @@ impl X4Panel {
             return Ok(());
         }
 
-        #[cfg(feature = "trace")]
-        let mut profiled_bus = ProfiledEpdBus::new(bus);
-        #[cfg(feature = "trace")]
-        let bus = &mut profiled_bus;
-
         match self {
             Self::Ssd1677(panel) => panel.begin_idle_power_off(bus, delay).await,
             Self::Uc8xxx(panel) => panel.begin_idle_power_off(bus, delay).await,
@@ -108,11 +101,6 @@ impl X4Panel {
             return Ok(());
         }
 
-        #[cfg(feature = "trace")]
-        let mut profiled_bus = ProfiledEpdBus::new(bus);
-        #[cfg(feature = "trace")]
-        let bus = &mut profiled_bus;
-
         match self {
             Self::Ssd1677(panel) => panel.prepare_power_on(bus, delay).await,
             Self::Uc8xxx(panel) => panel.prepare_power_on(bus, delay).await,
@@ -131,39 +119,14 @@ impl X4Panel {
         B: EpdInterface,
         D: DelayNs,
     {
-        let present_trace = inkpaper_trace::async_span!(
+        let _present_trace = inkpaper_trace::async_span!(
             target: "display.present",
             "present",
+            flow: update.frame_id(),
             frame = update.frame_id(),
         );
 
-        #[cfg(feature = "trace")]
-        let (result, present_metrics) = {
-            let mut profiled_bus = ProfiledEpdBus::new(bus);
-            let result = self
-                .present_inner(&mut profiled_bus, delay, frame, update, power)
-                .await;
-            let metrics = profiled_bus.finish();
-
-            (result, metrics)
-        };
-
-        #[cfg(not(feature = "trace"))]
-        let result = self.present_inner(bus, delay, frame, update, power).await;
-
-        // Finish the presentation interval before swapping the flight-recorder buffer
-        // so this presentation is included in the capture emitted below.
-        drop(present_trace);
-
-        #[cfg(feature = "trace")]
-        crate::firmware::perf::record_present_metrics(present_metrics);
-
-        #[cfg(feature = "trace")]
-        if let Some(trace_capture) = inkpaper_trace::capture() {
-            crate::firmware::perf::log_trace(trace_capture);
-        }
-
-        result
+        self.present_inner(bus, delay, frame, update, power).await
     }
 
     async fn present_inner<B, D>(

@@ -10,9 +10,6 @@ use embedded_graphics::{
 };
 use inkpaper_ui_eink::{EInkCoverageBitmap, Gray2, inks};
 
-#[cfg(all(feature = "trace", target_arch = "xtensa"))]
-use crate::firmware::perf::CycleTimer;
-
 pub const PHYSICAL_WIDTH: usize = 800;
 pub const PHYSICAL_HEIGHT: usize = 480;
 
@@ -155,15 +152,6 @@ impl Region {
 pub struct Framebuffer<'a> {
     storage: &'a mut FramebufferStorage,
     orientation: Orientation,
-
-    #[cfg(feature = "trace")]
-    draw_iter_pixels: u64,
-    #[cfg(feature = "trace")]
-    coverage_blitter_calls: u64,
-    #[cfg(feature = "trace")]
-    coverage_blitter_pixels: u64,
-    #[cfg(feature = "trace")]
-    coverage_blitter_cycles: u64,
 }
 
 impl<'a> Framebuffer<'a> {
@@ -171,31 +159,7 @@ impl<'a> Framebuffer<'a> {
         Self {
             storage,
             orientation,
-
-            #[cfg(feature = "trace")]
-            draw_iter_pixels: 0,
-            #[cfg(feature = "trace")]
-            coverage_blitter_calls: 0,
-            #[cfg(feature = "trace")]
-            coverage_blitter_pixels: 0,
-            #[cfg(feature = "trace")]
-            coverage_blitter_cycles: 0,
         }
-    }
-
-    #[cfg(feature = "trace")]
-    pub const fn coverage_blitter_calls(&self) -> u64 {
-        self.coverage_blitter_calls
-    }
-
-    #[cfg(feature = "trace")]
-    pub const fn coverage_blitter_pixels(&self) -> u64 {
-        self.coverage_blitter_pixels
-    }
-
-    #[cfg(feature = "trace")]
-    pub const fn coverage_blitter_cycles(&self) -> u64 {
-        self.coverage_blitter_cycles
     }
 
     pub fn physical_damage_region(&self, logical: Region) -> Option<Region> {
@@ -253,11 +217,6 @@ impl<'a> Framebuffer<'a> {
         fill_plane_region(&mut self.storage.msb, region, level & 0b10 != 0);
     }
 
-    #[cfg(feature = "trace")]
-    pub const fn draw_iter_pixels(&self) -> u64 {
-        self.draw_iter_pixels
-    }
-
     pub fn draw_coverage_bitmap(&mut self, bitmap: EInkCoverageBitmap<'_>) -> Option<u64> {
         if self.orientation != Orientation::Portrait {
             return None;
@@ -269,8 +228,7 @@ impl<'a> Framebuffer<'a> {
             return None;
         }
 
-        #[cfg(all(feature = "trace", target_arch = "xtensa"))]
-        let timer = CycleTimer::start();
+        let _timer = inkpaper_trace::timer!(target: "ui.coverage_fast", "blit");
 
         let result = match foreground {
             0 => self.blit_coverage_portrait_binary::<false>(bitmap),
@@ -278,18 +236,8 @@ impl<'a> Framebuffer<'a> {
             _ => unreachable!(),
         };
 
-        #[cfg(feature = "trace")]
         if let Some(accepted) = result {
-            self.coverage_blitter_calls = self.coverage_blitter_calls.saturating_add(1);
-
-            self.coverage_blitter_pixels = self.coverage_blitter_pixels.saturating_add(accepted);
-
-            #[cfg(target_arch = "xtensa")]
-            {
-                self.coverage_blitter_cycles = self
-                    .coverage_blitter_cycles
-                    .saturating_add(u64::from(timer.elapsed()));
-            }
+            inkpaper_trace::counter!(target: "ui.coverage_fast", "pixels", accepted, unit: "pixels");
         }
 
         result
@@ -401,17 +349,27 @@ impl DrawTarget for Framebuffer<'_> {
     where
         I: IntoIterator<Item = Pixel<Self::Color>>,
     {
+        let mut drawn = 0u64;
+
         for Pixel(point, color) in pixels {
             if !contains_logical_pixel(point) {
                 continue;
             }
 
-            #[cfg(feature = "trace")]
-            {
-                self.draw_iter_pixels = self.draw_iter_pixels.saturating_add(1);
+            if inkpaper_trace::__private::enabled() {
+                drawn = drawn.saturating_add(1);
             }
 
             self.set_pixel(point.x as u16, point.y as u16, color);
+        }
+
+        if drawn != 0 {
+            inkpaper_trace::counter!(
+                target: "ui.coverage",
+                "framebuffer_pixels",
+                drawn,
+                unit: "pixels",
+            );
         }
 
         Ok(())

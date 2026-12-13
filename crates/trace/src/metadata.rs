@@ -1,4 +1,7 @@
-pub const MAX_FIELDS: usize = 2;
+#[cfg(all(feature = "recording", target_has_atomic = "32"))]
+use core::sync::atomic::{AtomicU32, Ordering};
+
+pub const MAX_FIELDS: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Field {
@@ -57,7 +60,7 @@ impl Callsite {
     pub const fn new(name: &'static str, target: &'static str, fields: &'static [Field]) -> Self {
         assert!(
             fields.len() <= MAX_FIELDS,
-            "trace callsites support at most two fields",
+            "trace callsites support at most four fields",
         );
 
         assert_single_line(name);
@@ -97,6 +100,8 @@ pub struct MetricCallsite {
     metadata: Metadata,
     kind: MetricKind,
     unit: &'static str,
+    #[cfg(all(feature = "recording", target_has_atomic = "32"))]
+    cached_slot: AtomicU32,
 }
 
 impl MetricCallsite {
@@ -115,6 +120,8 @@ impl MetricCallsite {
             metadata: Metadata::new(name, target, &METRIC_FIELDS),
             kind,
             unit,
+            #[cfg(all(feature = "recording", target_has_atomic = "32"))]
+            cached_slot: AtomicU32::new(u32::MAX),
         }
     }
 
@@ -129,10 +136,40 @@ impl MetricCallsite {
     pub const fn unit(&self) -> &'static str {
         self.unit
     }
+
+    #[cfg(all(feature = "recording", target_has_atomic = "32"))]
+    #[inline(always)]
+    pub(crate) fn cached_slot(&self, generation: u32) -> Option<usize> {
+        let packed = self.cached_slot.load(Ordering::Relaxed);
+        let gen_tag = (generation & 0xFFFF) << 16;
+        let slot = (packed & 0xFFFF) as usize;
+
+        if packed != u32::MAX && (packed & 0xFFFF_0000) == gen_tag {
+            Some(slot)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(all(feature = "recording", target_has_atomic = "32"))]
+    #[inline(always)]
+    pub(crate) fn store_cached_slot(&self, generation: u32, slot: usize) {
+        if let Ok(slot) = u16::try_from(slot) {
+            let packed = ((generation & 0xFFFF) << 16) | u32::from(slot);
+            self.cached_slot.store(packed, Ordering::Relaxed);
+        }
+    }
 }
 
 pub trait IntoMetricValue {
     fn into_metric_value(self) -> u64;
+}
+
+/// Emits a structured metrics snapshot directly into the active trace recorder.
+///
+/// Usually derived via `#[derive(inkpaper_trace::TraceMetrics)]`.
+pub trait TraceMetrics {
+    fn record_trace_metrics(&self);
 }
 
 macro_rules! impl_unsigned_metric_value {
@@ -166,12 +203,48 @@ where
     value.into_metric_value()
 }
 
+pub trait IntoFlowId {
+    fn into_flow_id(self) -> u32;
+}
+
+macro_rules! impl_unsigned_flow_id {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl IntoFlowId for $ty {
+                #[inline(always)]
+                fn into_flow_id(self) -> u32 {
+                    u32::from(self)
+                }
+            }
+        )+
+    };
+}
+
+impl_unsigned_flow_id!(u8, u16, u32);
+
+impl IntoFlowId for usize {
+    #[inline(always)]
+    fn into_flow_id(self) -> u32 {
+        u32::try_from(self).unwrap_or(u32::MAX)
+    }
+}
+
+#[doc(hidden)]
+#[inline(always)]
+pub fn into_flow_id<T>(value: T) -> u32
+where
+    T: IntoFlowId,
+{
+    value.into_flow_id()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum ValueKind {
     Unsigned = 0,
     Signed = 1,
     Bool = 2,
+    Str = 3,
 }
 
 impl ValueKind {
@@ -181,75 +254,75 @@ impl ValueKind {
             0 => Some(Self::Unsigned),
             1 => Some(Self::Signed),
             2 => Some(Self::Bool),
+            3 => Some(Self::Str),
             _ => None,
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Value {
-    raw: u32,
-    kind: ValueKind,
+pub enum Value {
+    Unsigned(u32),
+    Signed(i32),
+    Bool(bool),
+    Str(&'static str),
 }
 
 impl Value {
     #[doc(hidden)]
-    pub const EMPTY: Self = Self::unsigned(0);
+    pub const EMPTY: Self = Self::Unsigned(0);
 
     pub const fn unsigned(value: u32) -> Self {
-        Self {
-            raw: value,
-            kind: ValueKind::Unsigned,
-        }
+        Self::Unsigned(value)
     }
 
     pub const fn signed(value: i32) -> Self {
-        Self {
-            raw: value as u32,
-            kind: ValueKind::Signed,
-        }
+        Self::Signed(value)
     }
 
     pub const fn boolean(value: bool) -> Self {
-        Self {
-            raw: value as u32,
-            kind: ValueKind::Bool,
-        }
+        Self::Bool(value)
+    }
+
+    pub const fn str(value: &'static str) -> Self {
+        Self::Str(value)
     }
 
     pub const fn kind(self) -> ValueKind {
-        self.kind
+        match self {
+            Self::Unsigned(_) => ValueKind::Unsigned,
+            Self::Signed(_) => ValueKind::Signed,
+            Self::Bool(_) => ValueKind::Bool,
+            Self::Str(_) => ValueKind::Str,
+        }
     }
 
     pub const fn as_u32(self) -> Option<u32> {
-        match self.kind {
-            ValueKind::Unsigned => Some(self.raw),
+        match self {
+            Self::Unsigned(value) => Some(value),
             _ => None,
         }
     }
 
     pub const fn as_i32(self) -> Option<i32> {
-        match self.kind {
-            ValueKind::Signed => Some(self.raw as i32),
+        match self {
+            Self::Signed(value) => Some(value),
             _ => None,
         }
     }
 
     pub const fn as_bool(self) -> Option<bool> {
-        match self.kind {
-            ValueKind::Bool => Some(self.raw != 0),
+        match self {
+            Self::Bool(value) => Some(value),
             _ => None,
         }
     }
 
-    #[doc(hidden)]
-    pub const fn raw(self) -> u32 {
-        self.raw
-    }
-
-    #[cfg(feature = "recording")]
-    pub(crate) const fn from_raw(kind: ValueKind, raw: u32) -> Self {
-        Self { raw, kind }
+    pub const fn as_str(self) -> Option<&'static str> {
+        match self {
+            Self::Str(value) => Some(value),
+            _ => None,
+        }
     }
 }
 
@@ -325,6 +398,13 @@ impl IntoValue for bool {
     #[inline(always)]
     fn into_value(self) -> Value {
         Value::boolean(self)
+    }
+}
+
+impl IntoValue for &'static str {
+    #[inline(always)]
+    fn into_value(self) -> Value {
+        Value::str(self)
     }
 }
 

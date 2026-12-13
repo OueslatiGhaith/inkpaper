@@ -17,12 +17,6 @@ enum Command {
     /// generate EPUB fixtures
     Fixtures,
 
-    /// inspect performance data from trace/v4 firmware logs
-    Perf {
-        #[command(subcommand)]
-        command: PerfCommand,
-    },
-
     /// measure reader text as the device draws it
     TextQuality {
         /// name of this run, written to target/text-quality/<label>
@@ -42,23 +36,19 @@ enum Command {
         hinted: bool,
     },
 
-    /// convert trace/v4 firmware logs to a Perfetto trace
-    TracePerfetto {
-        /// firmware log containing trace/v4 captures
+    /// convert a trace/v5 capture to Perfetto (or open an existing .pftrace directly)
+    Trace {
+        /// trace/v5 capture file (or an existing .pftrace/.perfetto-trace)
         input: PathBuf,
 
-        /// output Perfetto trace file
+        /// output Perfetto trace file (defaults to <input>.pftrace)
         #[arg(short, long)]
         output: Option<PathBuf>,
-    },
-}
 
-#[derive(Debug, Subcommand)]
-enum PerfCommand {
-    /// summarize performance data from a trace/v4 capture
-    Summary { input: PathBuf },
-    /// compare performance data from two trace/v4 captures
-    Compare { before: PathBuf, after: PathBuf },
+        /// open the resulting trace directly in https://ui.perfetto.dev
+        #[arg(long)]
+        open: bool,
+    },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -66,20 +56,17 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Fixtures => fixtures::generate()?,
-        Command::Perf { command } => match command {
-            PerfCommand::Summary { input } => trace::summarize_performance(&input)?,
-            PerfCommand::Compare { before, after } => trace::compare_performance(&before, &after)?,
-        },
         Command::TextQuality {
             label,
             compare,
             min_ink_coverage,
             hinted,
         } => text_quality::run(&label, compare.as_deref(), min_ink_coverage, hinted)?,
-        Command::TracePerfetto { input, output } => {
-            let output = trace::convert_perfetto(&input, output.as_deref())?;
-            println!("wrote {}", output.display(),);
-        }
+        Command::Trace {
+            input,
+            output,
+            open,
+        } => trace::run(&input, output.as_deref(), open)?,
     }
 
     Ok(())

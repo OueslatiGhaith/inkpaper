@@ -31,23 +31,32 @@ pub(super) fn render_ui<R>(runtime: &mut R, display: &mut SimulatorDisplay<Rgb88
 where
     R: RenderRuntimeApi,
 {
-    let damage = runtime
-        .prepare_frame(DISPLAY_SIZE)
-        .expect("UI rebuild failed");
-    if damage.is_none() {
-        return;
+    {
+        let _render = inkpaper_trace::span!(target: "ui.render", "render");
+
+        let damage = runtime
+            .prepare_frame(DISPLAY_SIZE)
+            .expect("UI rebuild failed");
+        if damage.is_none() {
+            return;
+        }
+
+        let mut painter = EmbeddedGraphicsPainter::new(display)
+            .with_coverage_mode(CoverageMode::alpha_blend(read_simulator_pixel));
+
+        {
+            let _clear = inkpaper_trace::span!(target: "ui.render", "clear");
+            painter.clear_damage(damage, Color::WHITE).unwrap();
+        }
+
+        match runtime.paint_with_damage(damage, &mut painter) {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("painting requires a mounted root"),
+            Err(_) => panic!("UI painting failed"),
+        }
     }
 
-    let mut painter = EmbeddedGraphicsPainter::new(display)
-        .with_coverage_mode(CoverageMode::alpha_blend(read_simulator_pixel));
-
-    painter.clear_damage(damage, Color::WHITE).unwrap();
-
-    match runtime.paint_with_damage(damage, &mut painter) {
-        Ok(Some(_)) => {}
-        Ok(None) => panic!("painting requires a mounted root"),
-        Err(_) => panic!("UI painting failed"),
-    }
+    inkpaper_trace::flush();
 }
 
 pub(super) fn ui_point(point: EgPoint) -> Point {

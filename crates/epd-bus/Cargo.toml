@@ -12,3 +12,4 @@ defmt = { workspace = true, optional = true }
 embassy-futures = "0.1.2"
 embedded-hal = { workspace = true }
 embedded-hal-async = { workspace = true }
+inkpaper-trace = { path = "../trace" }

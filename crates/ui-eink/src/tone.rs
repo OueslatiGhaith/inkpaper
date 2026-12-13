@@ -40,12 +40,6 @@ impl EInkTone {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct EInkPaintReport {
     tone: EInkTone,
-    #[cfg(feature = "metrics")]
-    coverage_bitmaps: u64,
-    #[cfg(feature = "metrics")]
-    coverage_samples: u64,
-    #[cfg(feature = "metrics")]
-    coverage_accepted: u64,
 }
 
 impl EInkPaintReport {
@@ -57,30 +51,8 @@ impl EInkPaintReport {
         self.tone.has_native_gray()
     }
 
-    #[cfg(feature = "metrics")]
-    pub const fn coverage_bitmaps(self) -> u64 {
-        self.coverage_bitmaps
-    }
-
-    #[cfg(feature = "metrics")]
-    pub const fn coverage_samples(self) -> u64 {
-        self.coverage_samples
-    }
-
-    #[cfg(feature = "metrics")]
-    pub const fn coverage_accepted(self) -> u64 {
-        self.coverage_accepted
-    }
-
     pub(super) fn include(&mut self, tone: EInkTone) {
         self.tone = self.tone.merged(tone);
-    }
-
-    #[cfg(feature = "metrics")]
-    pub(super) fn record_coverage_bitmap(&mut self, samples: u64, accepted: u64) {
-        self.coverage_bitmaps = self.coverage_bitmaps.saturating_add(1);
-        self.coverage_samples = self.coverage_samples.saturating_add(samples);
-        self.coverage_accepted = self.coverage_accepted.saturating_add(accepted);
     }
 }
 

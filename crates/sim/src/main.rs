@@ -5,6 +5,7 @@ use embedded_graphics_simulator::{
 };
 use futures_lite::future;
 use std::{
+    path::PathBuf,
     rc::Rc,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -31,6 +32,8 @@ mod render;
 mod runtime;
 
 fn main() {
+    let trace_guard = parse_trace_arg().map(inkpaper_trace::init_perfetto_file);
+
     let mut runtime = new_runtime();
 
     InkPaperApp::register_resources(&mut runtime).expect("InkPaper resources must fit");
@@ -177,6 +180,35 @@ fn main() {
             render_ui(&mut runtime, &mut display);
         }
     }
+
+    if let Some(guard) = trace_guard {
+        match guard.finish() {
+            Ok(path) => println!("wrote Perfetto trace to {}", path.display()),
+            Err(err) => eprintln!("failed to write Perfetto trace: {err}"),
+        }
+    }
+}
+
+fn parse_trace_arg() -> Option<PathBuf> {
+    let mut args = std::env::args_os().skip(1);
+
+    while let Some(arg) = args.next() {
+        if arg == "--trace" {
+            let path = args.next().unwrap_or_else(|| {
+                eprintln!("--trace requires an output path (e.g. --trace target/perf/sim.pftrace)");
+                std::process::exit(2);
+            });
+            return Some(PathBuf::from(path));
+        }
+
+        if let Some(raw) = arg.to_str()
+            && let Some(path) = raw.strip_prefix("--trace=")
+        {
+            return Some(PathBuf::from(path));
+        }
+    }
+
+    None
 }
 
 fn seed_system_status(runtime: &mut impl RuntimeApi, app: Entity<InkPaperApp>) {

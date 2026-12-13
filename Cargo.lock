@@ -1218,6 +1218,7 @@ dependencies = [
  "embassy-futures",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
+ "inkpaper-trace",
 ]
 
 [[package]]
@@ -2268,6 +2269,7 @@ dependencies = [
  "futures-lite",
  "inkpaper-app",
  "inkpaper-io",
+ "inkpaper-trace",
  "inkpaper-ui",
 ]
 
@@ -2276,6 +2278,7 @@ name = "inkpaper-trace"
 version = "0.1.0"
 dependencies = [
  "critical-section",
+ "defmt 1.1.1",
  "inkpaper-trace-macros",
 ]
 
@@ -2300,6 +2303,7 @@ dependencies = [
  "harfrust",
  "heapless 0.9.3",
  "icu_properties",
+ "inkpaper-trace",
  "inkpaper-ui",
  "inkpaper-ui-macros",
  "inkpaper-ui-style-schema",
@@ -2319,6 +2323,7 @@ version = "0.1.0"
 dependencies = [
  "defmt 1.1.1",
  "embedded-graphics",
+ "inkpaper-trace",
  "inkpaper-ui",
 ]
 
@@ -2347,6 +2352,7 @@ dependencies = [
  "aligned",
  "block-device-driver",
  "bm8563",
+ "critical-section",
  "cw2017",
  "defmt 1.1.1",
  "embassy-embedded-hal",
@@ -3945,6 +3951,7 @@ dependencies = [
  "clap",
  "embedded-graphics",
  "indoc",
+ "inkpaper-trace",
  "inkpaper-ui",
  "inkpaper-ui-eink",
  "miniz_oxide 0.9.1",

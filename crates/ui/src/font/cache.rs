@@ -48,8 +48,9 @@ pub enum GlyphCacheError {
 }
 
 #[cfg(feature = "metrics")]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, inkpaper_trace::TraceMetrics)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[trace(target = "ui.glyph_cache", skip_zero)]
 pub struct GlyphCacheMetrics {
     pub lookups: u64,
     pub hits: u64,
@@ -57,6 +58,7 @@ pub struct GlyphCacheMetrics {
     pub collisions: u64,
     pub rasterizations: u64,
     pub clears: u64,
+    #[trace(unit = "bytes", always)]
     pub bytes_peak: usize,
 }
 

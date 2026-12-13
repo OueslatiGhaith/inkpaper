@@ -5,7 +5,7 @@ edition = "2024"
 
 [features]
 default = []
-trace = ["inkpaper-trace/recording", "inkpaper-ui/metrics", "inkpaper-ui-eink/metrics"]
+trace = ["dep:critical-section", "inkpaper-trace/recording", "inkpaper-ui/metrics"]
 # logs what a new glyph costs, phase by phase, once at boot
 glyph-profile = ["dep:skrifa"]
 
@@ -36,6 +36,7 @@ skrifa = { version = "0.50.0", optional = true, default-features = false, featur
 [target.'cfg(target_arch = "xtensa")'.dependencies]
 aligned = "0.4.3"
 block-device-driver = "0.2.0"
+critical-section = { workspace = true, optional = true }
 embassy-embedded-hal = { version = "0.6.0", features = ["defmt"] }
 embassy-executor = { version = "0.10.0", features = ["defmt"] }
 embassy-futures = "0.1.2"

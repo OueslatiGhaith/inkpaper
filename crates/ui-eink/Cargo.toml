@@ -5,9 +5,9 @@ edition = "2024"
 
 [features]
 defmt = ["dep:defmt", "embedded-graphics/defmt", "inkpaper-ui/defmt"]
-metrics = ["inkpaper-ui/metrics"]
 
 [dependencies]
 defmt = { workspace = true, optional = true }
 embedded-graphics = { workspace = true }
+inkpaper-trace = { path = "../trace" }
 inkpaper-ui = { path = "../ui", default-features = false, features = ["embedded-graphics"] }

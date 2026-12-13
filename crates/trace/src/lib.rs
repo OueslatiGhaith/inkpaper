@@ -2,31 +2,60 @@
 
 extern crate self as inkpaper_trace;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 extern crate std;
 
+#[cfg(feature = "sink-defmt")]
+mod defmt_sink;
+#[cfg(feature = "std")]
+mod host;
 mod metadata;
-
+#[cfg(feature = "std")]
+pub mod parse;
+#[cfg(feature = "std")]
+pub mod perfetto;
 #[cfg(feature = "recording")]
 mod recording;
 #[cfg(feature = "recording")]
 mod text;
 
-pub use inkpaper_trace_macros::instrument;
+pub use inkpaper_trace_macros::{TraceMetrics, instrument};
 
 pub use metadata::{
-    Callsite, Field, IntoMetricValue, IntoValue, Metadata, MetricCallsite, MetricKind, Value,
-    ValueKind,
+    Callsite, Field, IntoFlowId, IntoMetricValue, IntoValue, MAX_FIELDS, Metadata, MetricCallsite,
+    MetricKind, TraceMetrics, Value, ValueKind,
 };
 
+#[cfg(feature = "sink-defmt")]
+pub use defmt_sink::defmt_sink;
+#[cfg(feature = "std")]
+pub use host::{PerfettoFileError, PerfettoFileGuard, StdClock, init_perfetto_file};
+#[cfg(feature = "std")]
+pub use parse::{
+    ParseError, ParsedCallsite, ParsedCapture, ParsedMetric, ParsedMetricDefinition, ParsedSpan,
+    ParsedValue, capture_to_parsed, parse_captures,
+};
+#[cfg(feature = "std")]
+pub use perfetto::{PerfettoError, build_perfetto, convert_log_to_perfetto};
 #[cfg(feature = "recording")]
 pub use recording::{
     AsyncSpan, CallsiteDefinition, CallsiteId, CaptureEntry, CapturedMetric, CapturedSpan,
-    METRIC_CAPACITY, MetricId, MetricTimer, RecordedField, Span, SpanKind, TRACE_CAPACITY,
-    TraceCapture, capture, init,
+    CycleClock, MAX_TRACKS, METRIC_CAPACITY, MetricId, MetricTimer, RecordedField, SinkFn, Span,
+    SpanKind, TRACE_CAPACITY, TraceCapture, TraceClock, capture, flush, init,
 };
 #[cfg(feature = "recording")]
 pub use text::{TextEncodeError, write_text_capture};
+
+#[inline(always)]
+pub fn record_metrics<T: TraceMetrics>(metrics: &T) {
+    metrics.record_trace_metrics();
+}
+
+#[cfg(not(feature = "recording"))]
+#[inline(always)]
+pub fn flush() -> bool {
+    false
+}
 
 #[cfg(not(feature = "recording"))]
 #[derive(Debug, Default)]
@@ -71,25 +100,54 @@ pub mod __private {
         crate::metadata::into_value(value)
     }
 
+    #[inline(always)]
+    pub fn into_flow_id<T>(value: T) -> u32
+    where
+        T: crate::IntoFlowId,
+    {
+        crate::metadata::into_flow_id(value)
+    }
+
     #[cfg(feature = "recording")]
     #[inline(always)]
     pub fn enabled() -> bool {
         crate::recording::is_recording()
     }
 
+    #[cfg(not(feature = "recording"))]
+    #[inline(always)]
+    pub const fn enabled() -> bool {
+        false
+    }
+
     #[cfg(feature = "recording")]
     #[inline(always)]
-    pub fn start(callsite: &'static crate::Callsite, values: [crate::Value; 2]) -> crate::Span {
-        crate::Span::start(callsite, values)
+    pub fn start(
+        callsite: &'static crate::Callsite,
+        flow: Option<u32>,
+        values: [crate::Value; crate::MAX_FIELDS],
+    ) -> crate::Span {
+        crate::Span::start(callsite, flow, values)
     }
 
     #[cfg(feature = "recording")]
     #[inline(always)]
     pub fn start_async(
         callsite: &'static crate::Callsite,
-        values: [crate::Value; 2],
+        flow: Option<u32>,
+        values: [crate::Value; crate::MAX_FIELDS],
     ) -> crate::AsyncSpan {
-        crate::AsyncSpan::start(callsite, values)
+        crate::AsyncSpan::start(callsite, flow, values)
+    }
+
+    #[cfg(feature = "recording")]
+    #[inline(always)]
+    pub fn record_event(
+        callsite: &'static crate::Callsite,
+        flow: Option<u32>,
+        values: [crate::Value; crate::MAX_FIELDS],
+    ) {
+        crate::recording::record_event(callsite, flow, values);
     }
 
     #[inline(always)]
@@ -113,182 +171,229 @@ pub mod __private {
     }
 }
 
-#[cfg(feature = "recording")]
+#[doc(hidden)]
 #[macro_export]
-macro_rules! span {
-    (
-        target: $target:expr,
-        $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr,
-        $field2:ident = $value2:expr
-        $(, $rest:tt)*
-        $(,)?
-    ) => {
-        compile_error!(
-            "inkpaper_trace::span! supports at most two fields"
-        )
+macro_rules! __pack_values {
+    () => {
+        [$crate::Value::EMPTY; $crate::MAX_FIELDS]
     };
-
-    (
-        target: $target:expr,
-        $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr
-        $(,)?
-    ) => {{
-        static __INKPAPER_TRACE_FIELDS: [$crate::Field; 2] = [
-            $crate::Field::new(stringify!($field0)),
-            $crate::Field::new(stringify!($field1)),
-        ];
-
-        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
-            $crate::Callsite::new(
-                $name,
-                $target,
-                &__INKPAPER_TRACE_FIELDS,
-            );
-
-        if $crate::__private::enabled() {
-            $crate::__private::start(
-                &__INKPAPER_TRACE_CALLSITE,
-                [
-                    $crate::__private::into_value($value0),
-                    $crate::__private::into_value($value1),
-                ],
-            )
-        } else {
-            $crate::Span::disabled()
-        }
-    }};
-
-    (
-        target: $target:expr,
-        $name:literal,
-        $field0:ident = $value0:expr
-        $(,)?
-    ) => {{
-        static __INKPAPER_TRACE_FIELDS: [$crate::Field; 1] = [
-            $crate::Field::new(stringify!($field0)),
-        ];
-
-        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
-            $crate::Callsite::new(
-                $name,
-                $target,
-                &__INKPAPER_TRACE_FIELDS,
-            );
-
-        if $crate::__private::enabled() {
-            $crate::__private::start(
-                &__INKPAPER_TRACE_CALLSITE,
-                [
-                    $crate::__private::into_value($value0),
-                    $crate::Value::EMPTY,
-                ],
-            )
-        } else {
-            $crate::Span::disabled()
-        }
-    }};
-
-    (
-        target: $target:expr,
-        $name:literal
-        $(,)?
-    ) => {{
-        static __INKPAPER_TRACE_FIELDS: [$crate::Field; 0] = [];
-
-        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
-            $crate::Callsite::new(
-                $name,
-                $target,
-                &__INKPAPER_TRACE_FIELDS,
-            );
-
-        if $crate::__private::enabled() {
-            $crate::__private::start(
-                &__INKPAPER_TRACE_CALLSITE,
-                [$crate::Value::EMPTY; 2],
-            )
-        } else {
-            $crate::Span::disabled()
-        }
-    }};
-
-    (
-        $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr
-        $(,)?
-    ) => {
-        $crate::span!(
-            target: module_path!(),
-            $name,
-            $field0 = $value0,
-            $field1 = $value1,
-        )
+    ($v0:expr) => {
+        [
+            $crate::__private::into_value($v0),
+            $crate::Value::EMPTY,
+            $crate::Value::EMPTY,
+            $crate::Value::EMPTY,
+        ]
     };
-
-    (
-        $name:literal,
-        $field0:ident = $value0:expr
-        $(,)?
-    ) => {
-        $crate::span!(
-            target: module_path!(),
-            $name,
-            $field0 = $value0,
-        )
+    ($v0:expr, $v1:expr) => {
+        [
+            $crate::__private::into_value($v0),
+            $crate::__private::into_value($v1),
+            $crate::Value::EMPTY,
+            $crate::Value::EMPTY,
+        ]
     };
-
-    (
-        $name:literal
-        $(,)?
-    ) => {
-        $crate::span!(
-            target: module_path!(),
-            $name,
-        )
+    ($v0:expr, $v1:expr, $v2:expr) => {
+        [
+            $crate::__private::into_value($v0),
+            $crate::__private::into_value($v1),
+            $crate::__private::into_value($v2),
+            $crate::Value::EMPTY,
+        ]
+    };
+    ($v0:expr, $v1:expr, $v2:expr, $v3:expr) => {
+        [
+            $crate::__private::into_value($v0),
+            $crate::__private::into_value($v1),
+            $crate::__private::into_value($v2),
+            $crate::__private::into_value($v3),
+        ]
+    };
+    ($v0:expr, $v1:expr, $v2:expr, $v3:expr, $($rest:expr),+) => {
+        compile_error!("inkpaper_trace spans and events support at most four fields")
     };
 }
 
-#[cfg(not(feature = "recording"))]
+#[cfg(feature = "recording")]
+#[doc(hidden)]
 #[macro_export]
-macro_rules! span {
+macro_rules! __emit_callsite {
     (
-        target: $target:expr,
+        @sync,
+        $target:expr,
         $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr,
-        $field2:ident = $value2:expr
-        $(, $rest:tt)*
-        $(,)?
-    ) => {
-        compile_error!(
-            "inkpaper_trace::span! supports at most two fields"
-        )
-    };
+        $flow:expr,
+        [$($field:ident = $value:expr),*]
+    ) => {{
+        static __INKPAPER_TRACE_FIELDS: &[$crate::Field] = &[
+            $($crate::Field::new(stringify!($field))),*
+        ];
+
+        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
+            $crate::Callsite::new($name, $target, __INKPAPER_TRACE_FIELDS);
+
+        if $crate::__private::enabled() {
+            $crate::__private::start(
+                &__INKPAPER_TRACE_CALLSITE,
+                $flow,
+                $crate::__pack_values!($($value),*),
+            )
+        } else {
+            $crate::Span::disabled()
+        }
+    }};
 
     (
-        target: $target:expr,
-        $name:literal
-        $(, $field:ident = $value:expr)*
-        $(,)?
+        @async,
+        $target:expr,
+        $name:literal,
+        $flow:expr,
+        [$($field:ident = $value:expr),*]
+    ) => {{
+        static __INKPAPER_TRACE_FIELDS: &[$crate::Field] = &[
+            $($crate::Field::new(stringify!($field))),*
+        ];
+
+        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
+            $crate::Callsite::new($name, $target, __INKPAPER_TRACE_FIELDS);
+
+        if $crate::__private::enabled() {
+            $crate::__private::start_async(
+                &__INKPAPER_TRACE_CALLSITE,
+                $flow,
+                $crate::__pack_values!($($value),*),
+            )
+        } else {
+            $crate::AsyncSpan::disabled()
+        }
+    }};
+
+    (
+        @instant,
+        $target:expr,
+        $name:literal,
+        $flow:expr,
+        [$($field:ident = $value:expr),*]
+    ) => {{
+        static __INKPAPER_TRACE_FIELDS: &[$crate::Field] = &[
+            $($crate::Field::new(stringify!($field))),*
+        ];
+
+        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
+            $crate::Callsite::new($name, $target, __INKPAPER_TRACE_FIELDS);
+
+        if $crate::__private::enabled() {
+            $crate::__private::record_event(
+                &__INKPAPER_TRACE_CALLSITE,
+                $flow,
+                $crate::__pack_values!($($value),*),
+            );
+        }
+    }};
+}
+
+#[cfg(not(feature = "recording"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __emit_callsite {
+    (
+        @sync,
+        $target:expr,
+        $name:literal,
+        $flow:expr,
+        [$($field:ident = $value:expr),*]
     ) => {{
         if false {
             let _: &'static str = $target;
             let _: &'static str = $name;
-
-            $(
-                let _ = &$value;
-            )*
+            let _: ::core::option::Option<u32> = $flow;
+            let _ = $crate::__pack_values!($($value),*);
         }
 
         $crate::Span::disabled()
     }};
 
     (
+        @async,
+        $target:expr,
+        $name:literal,
+        $flow:expr,
+        [$($field:ident = $value:expr),*]
+    ) => {{
+        if false {
+            let _: &'static str = $target;
+            let _: &'static str = $name;
+            let _: ::core::option::Option<u32> = $flow;
+            let _ = $crate::__pack_values!($($value),*);
+        }
+
+        $crate::AsyncSpan::disabled()
+    }};
+
+    (
+        @instant,
+        $target:expr,
+        $name:literal,
+        $flow:expr,
+        [$($field:ident = $value:expr),*]
+    ) => {{
+        if false {
+            let _: &'static str = $target;
+            let _: &'static str = $name;
+            let _: ::core::option::Option<u32> = $flow;
+            let _ = $crate::__pack_values!($($value),*);
+        }
+    }};
+}
+
+#[macro_export]
+macro_rules! span {
+    (
+        target: $target:expr,
+        $name:literal,
+        flow: $flow:expr
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::__emit_callsite!(
+            @sync,
+            $target,
+            $name,
+            ::core::option::Option::Some($crate::__private::into_flow_id($flow)),
+            [$($field = $value),*]
+        )
+    };
+
+    (
+        target: $target:expr,
+        $name:literal
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::__emit_callsite!(
+            @sync,
+            $target,
+            $name,
+            ::core::option::Option::None,
+            [$($field = $value),*]
+        )
+    };
+
+    (
+        $name:literal,
+        flow: $flow:expr
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::span!(
+            target: module_path!(),
+            $name,
+            flow: $flow
+            $(, $field = $value)*
+        )
+    };
+
+    (
         $name:literal
         $(, $field:ident = $value:expr)*
         $(,)?
@@ -301,160 +406,21 @@ macro_rules! span {
     };
 }
 
-#[cfg(feature = "recording")]
 #[macro_export]
 macro_rules! async_span {
     (
         target: $target:expr,
         $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr,
-        $field2:ident = $value2:expr
-        $(, $rest:tt)*
+        flow: $flow:expr
+        $(, $field:ident = $value:expr)*
         $(,)?
     ) => {
-        compile_error!(
-            "inkpaper_trace::async_span! supports at most two fields"
-        )
-    };
-
-    (
-        target: $target:expr,
-        $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr
-        $(,)?
-    ) => {{
-        static __INKPAPER_TRACE_FIELDS: [$crate::Field; 2] = [
-            $crate::Field::new(stringify!($field0)),
-            $crate::Field::new(stringify!($field1)),
-        ];
-
-        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
-            $crate::Callsite::new(
-                $name,
-                $target,
-                &__INKPAPER_TRACE_FIELDS,
-            );
-
-        if $crate::__private::enabled() {
-            $crate::__private::start_async(
-                &__INKPAPER_TRACE_CALLSITE,
-                [
-                    $crate::__private::into_value($value0),
-                    $crate::__private::into_value($value1),
-                ],
-            )
-        } else {
-            $crate::AsyncSpan::disabled()
-        }
-    }};
-
-    (
-        target: $target:expr,
-        $name:literal,
-        $field0:ident = $value0:expr
-        $(,)?
-    ) => {{
-        static __INKPAPER_TRACE_FIELDS: [$crate::Field; 1] = [
-            $crate::Field::new(stringify!($field0)),
-        ];
-
-        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
-            $crate::Callsite::new(
-                $name,
-                $target,
-                &__INKPAPER_TRACE_FIELDS,
-            );
-
-        if $crate::__private::enabled() {
-            $crate::__private::start_async(
-                &__INKPAPER_TRACE_CALLSITE,
-                [
-                    $crate::__private::into_value($value0),
-                    $crate::Value::EMPTY,
-                ],
-            )
-        } else {
-            $crate::AsyncSpan::disabled()
-        }
-    }};
-
-    (
-        target: $target:expr,
-        $name:literal
-        $(,)?
-    ) => {{
-        static __INKPAPER_TRACE_FIELDS: [$crate::Field; 0] = [];
-
-        static __INKPAPER_TRACE_CALLSITE: $crate::Callsite =
-            $crate::Callsite::new(
-                $name,
-                $target,
-                &__INKPAPER_TRACE_FIELDS,
-            );
-
-        if $crate::__private::enabled() {
-            $crate::__private::start_async(
-                &__INKPAPER_TRACE_CALLSITE,
-                [$crate::Value::EMPTY; 2],
-            )
-        } else {
-            $crate::AsyncSpan::disabled()
-        }
-    }};
-
-    (
-        $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr
-        $(,)?
-    ) => {
-        $crate::async_span!(
-            target: module_path!(),
+        $crate::__emit_callsite!(
+            @async,
+            $target,
             $name,
-            $field0 = $value0,
-            $field1 = $value1,
-        )
-    };
-
-    (
-        $name:literal,
-        $field0:ident = $value0:expr
-        $(,)?
-    ) => {
-        $crate::async_span!(
-            target: module_path!(),
-            $name,
-            $field0 = $value0,
-        )
-    };
-
-    (
-        $name:literal
-        $(,)?
-    ) => {
-        $crate::async_span!(
-            target: module_path!(),
-            $name,
-        )
-    };
-}
-
-#[cfg(not(feature = "recording"))]
-#[macro_export]
-macro_rules! async_span {
-    (
-        target: $target:expr,
-        $name:literal,
-        $field0:ident = $value0:expr,
-        $field1:ident = $value1:expr,
-        $field2:ident = $value2:expr
-        $(, $rest:tt)*
-        $(,)?
-    ) => {
-        compile_error!(
-            "inkpaper_trace::async_span! supports at most two fields"
+            ::core::option::Option::Some($crate::__private::into_flow_id($flow)),
+            [$($field = $value),*]
         )
     };
 
@@ -463,18 +429,29 @@ macro_rules! async_span {
         $name:literal
         $(, $field:ident = $value:expr)*
         $(,)?
-    ) => {{
-        if false {
-            let _: &'static str = $target;
-            let _: &'static str = $name;
+    ) => {
+        $crate::__emit_callsite!(
+            @async,
+            $target,
+            $name,
+            ::core::option::Option::None,
+            [$($field = $value),*]
+        )
+    };
 
-            $(
-                let _ = &$value;
-            )*
-        }
-
-        $crate::AsyncSpan::disabled()
-    }};
+    (
+        $name:literal,
+        flow: $flow:expr
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::async_span!(
+            target: module_path!(),
+            $name,
+            flow: $flow
+            $(, $field = $value)*
+        )
+    };
 
     (
         $name:literal
@@ -489,292 +466,182 @@ macro_rules! async_span {
     };
 }
 
+#[macro_export]
+macro_rules! event {
+    (
+        target: $target:expr,
+        $name:literal,
+        flow: $flow:expr
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::__emit_callsite!(
+            @instant,
+            $target,
+            $name,
+            ::core::option::Option::Some($crate::__private::into_flow_id($flow)),
+            [$($field = $value),*]
+        )
+    };
+
+    (
+        target: $target:expr,
+        $name:literal
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::__emit_callsite!(
+            @instant,
+            $target,
+            $name,
+            ::core::option::Option::None,
+            [$($field = $value),*]
+        )
+    };
+
+    (
+        $name:literal,
+        flow: $flow:expr
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::event!(
+            target: module_path!(),
+            $name,
+            flow: $flow
+            $(, $field = $value)*
+        )
+    };
+
+    (
+        $name:literal
+        $(, $field:ident = $value:expr)*
+        $(,)?
+    ) => {
+        $crate::event!(
+            target: module_path!(),
+            $name
+            $(, $field = $value)*
+        )
+    };
+}
+
 #[cfg(feature = "recording")]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __emit_metric {
+    ($kind:expr, $target:expr, $name:literal, $value:expr, $unit:expr) => {{
+        static __INKPAPER_METRIC_CALLSITE: $crate::MetricCallsite =
+            $crate::MetricCallsite::new($name, $target, $kind, $unit);
+
+        if $crate::__private::enabled() {
+            let value = $crate::__private::into_metric_value($value);
+            $crate::__private::observe_metric(&__INKPAPER_METRIC_CALLSITE, value);
+        }
+    }};
+}
+
+#[cfg(not(feature = "recording"))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __emit_metric {
+    ($kind:expr, $target:expr, $name:literal, $value:expr, $unit:expr) => {{
+        if false {
+            let _: $crate::MetricKind = $kind;
+            let _: &'static str = $target;
+            let _: &'static str = $name;
+            let _: &'static str = $unit;
+            let _ = $crate::__private::into_metric_value($value);
+        }
+    }};
+}
+
 #[macro_export]
 macro_rules! counter {
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {{
-        static __INKPAPER_METRIC_CALLSITE:
-            $crate::MetricCallsite =
-            $crate::MetricCallsite::new(
-                $name,
-                $target,
-                $crate::MetricKind::Counter,
-                "",
-            );
-
-        if $crate::__private::enabled() {
-            let value =
-                $crate::__private::into_metric_value(
-                    $value,
-                );
-
-            $crate::__private::observe_metric(
-                &__INKPAPER_METRIC_CALLSITE,
-                value,
-            );
-        }
-    }};
-
-    (
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::counter!(
-            target: module_path!(),
+    (target: $target:expr, $name:literal, $value:expr, unit: $unit:expr $(,)?) => {
+        $crate::__emit_metric!($crate::MetricKind::Counter, $target, $name, $value, $unit)
+    };
+    (target: $target:expr, $name:literal, $value:expr $(,)?) => {
+        $crate::__emit_metric!($crate::MetricKind::Counter, $target, $name, $value, "")
+    };
+    ($name:literal, $value:expr, unit: $unit:expr $(,)?) => {
+        $crate::__emit_metric!(
+            $crate::MetricKind::Counter,
+            module_path!(),
             $name,
             $value,
+            $unit
+        )
+    };
+    ($name:literal, $value:expr $(,)?) => {
+        $crate::__emit_metric!(
+            $crate::MetricKind::Counter,
+            module_path!(),
+            $name,
+            $value,
+            ""
         )
     };
 }
 
-#[cfg(not(feature = "recording"))]
-#[macro_export]
-macro_rules! counter {
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {{
-        if false {
-            let _: &'static str =
-                $target;
-            let _: &'static str =
-                $name;
-            let _ = &$value;
-        }
-    }};
-
-    (
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::counter!(
-            target: module_path!(),
-            $name,
-            $value,
-        )
-    };
-}
-
-#[cfg(feature = "recording")]
 #[macro_export]
 macro_rules! gauge {
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr,
-        unit: $unit:expr
-        $(,)?
-    ) => {{
-        static __INKPAPER_METRIC_CALLSITE:
-            $crate::MetricCallsite =
-            $crate::MetricCallsite::new(
-                $name,
-                $target,
-                $crate::MetricKind::Gauge,
-                $unit,
-            );
-
-        if $crate::__private::enabled() {
-            let value =
-                $crate::__private::into_metric_value(
-                    $value,
-                );
-
-            $crate::__private::observe_metric(
-                &__INKPAPER_METRIC_CALLSITE,
-                value,
-            );
-        }
-    }};
-
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::gauge!(
-            target: $target,
+    (target: $target:expr, $name:literal, $value:expr, unit: $unit:expr $(,)?) => {
+        $crate::__emit_metric!($crate::MetricKind::Gauge, $target, $name, $value, $unit)
+    };
+    (target: $target:expr, $name:literal, $value:expr $(,)?) => {
+        $crate::__emit_metric!($crate::MetricKind::Gauge, $target, $name, $value, "")
+    };
+    ($name:literal, $value:expr, unit: $unit:expr $(,)?) => {
+        $crate::__emit_metric!(
+            $crate::MetricKind::Gauge,
+            module_path!(),
             $name,
             $value,
-            unit: "",
+            $unit
         )
     };
-
-    (
-        $name:literal,
-        $value:expr,
-        unit: $unit:expr
-        $(,)?
-    ) => {
-        $crate::gauge!(
-            target: module_path!(),
+    ($name:literal, $value:expr $(,)?) => {
+        $crate::__emit_metric!(
+            $crate::MetricKind::Gauge,
+            module_path!(),
             $name,
             $value,
-            unit: $unit,
-        )
-    };
-
-    (
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::gauge!(
-            target: module_path!(),
-            $name,
-            $value,
-            unit: "",
+            ""
         )
     };
 }
 
-#[cfg(not(feature = "recording"))]
-#[macro_export]
-macro_rules! gauge {
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr,
-        unit: $unit:expr
-        $(,)?
-    ) => {{
-        if false {
-            let _: &'static str =
-                $target;
-
-            let _: &'static str =
-                $name;
-
-            let _: &'static str =
-                $unit;
-
-            let _ = &$value;
-        }
-    }};
-
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::gauge!(
-            target: $target,
-            $name,
-            $value,
-            unit: "",
-        )
-    };
-
-    (
-        $name:literal,
-        $value:expr,
-        unit: $unit:expr
-        $(,)?
-    ) => {
-        $crate::gauge!(
-            target: module_path!(),
-            $name,
-            $value,
-            unit: $unit,
-        )
-    };
-
-    (
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::gauge!(
-            target: module_path!(),
-            $name,
-            $value,
-            unit: "",
-        )
-    };
-}
-
-#[cfg(feature = "recording")]
 #[macro_export]
 macro_rules! distribution {
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {{
-        static __INKPAPER_METRIC_CALLSITE:
-            $crate::MetricCallsite =
-            $crate::MetricCallsite::new(
-                $name,
-                $target,
-                $crate::MetricKind::Distribution,
-                "",
-            );
-
-        if $crate::__private::enabled() {
-            let value =
-                $crate::__private::into_metric_value(
-                    $value,
-                );
-
-            $crate::__private::observe_metric(
-                &__INKPAPER_METRIC_CALLSITE,
-                value,
-            );
-        }
-    }};
-
-    (
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::distribution!(
-            target: module_path!(),
+    (target: $target:expr, $name:literal, $value:expr, unit: $unit:expr $(,)?) => {
+        $crate::__emit_metric!(
+            $crate::MetricKind::Distribution,
+            $target,
             $name,
             $value,
+            $unit
         )
     };
-}
-
-#[cfg(not(feature = "recording"))]
-#[macro_export]
-macro_rules! distribution {
-    (
-        target: $target:expr,
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {{
-        if false {
-            let _: &'static str =
-                $target;
-            let _: &'static str =
-                $name;
-            let _ = &$value;
-        }
-    }};
-
-    (
-        $name:literal,
-        $value:expr
-        $(,)?
-    ) => {
-        $crate::distribution!(
-            target: module_path!(),
+    (target: $target:expr, $name:literal, $value:expr $(,)?) => {
+        $crate::__emit_metric!($crate::MetricKind::Distribution, $target, $name, $value, "")
+    };
+    ($name:literal, $value:expr, unit: $unit:expr $(,)?) => {
+        $crate::__emit_metric!(
+            $crate::MetricKind::Distribution,
+            module_path!(),
             $name,
             $value,
+            $unit
+        )
+    };
+    ($name:literal, $value:expr $(,)?) => {
+        $crate::__emit_metric!(
+            $crate::MetricKind::Distribution,
+            module_path!(),
+            $name,
+            $value,
+            ""
         )
     };
 }
@@ -782,65 +649,39 @@ macro_rules! distribution {
 #[cfg(feature = "recording")]
 #[macro_export]
 macro_rules! timer {
-    (
-        target: $target:expr,
-        $name:literal
-        $(,)?
-    ) => {{
-        static __INKPAPER_METRIC_CALLSITE:
-            $crate::MetricCallsite =
-            $crate::MetricCallsite::new(
-                $name,
-                $target,
-                $crate::MetricKind::Distribution,
-                "cycles",
-            );
+    (target: $target:expr, $name:literal $(,)?) => {{
+        static __INKPAPER_METRIC_CALLSITE: $crate::MetricCallsite = $crate::MetricCallsite::new(
+            $name,
+            $target,
+            $crate::MetricKind::Distribution,
+            "cycles",
+        );
 
         if $crate::__private::enabled() {
-            $crate::__private::start_metric_timer(
-                &__INKPAPER_METRIC_CALLSITE,
-            )
+            $crate::__private::start_metric_timer(&__INKPAPER_METRIC_CALLSITE)
         } else {
             $crate::MetricTimer::disabled()
         }
     }};
 
-    (
-        $name:literal
-        $(,)?
-    ) => {
-        $crate::timer!(
-            target: module_path!(),
-            $name,
-        )
+    ($name:literal $(,)?) => {
+        $crate::timer!(target: module_path!(), $name)
     };
 }
 
 #[cfg(not(feature = "recording"))]
 #[macro_export]
 macro_rules! timer {
-    (
-        target: $target:expr,
-        $name:literal
-        $(,)?
-    ) => {{
+    (target: $target:expr, $name:literal $(,)?) => {{
         if false {
-            let _: &'static str =
-                $target;
-            let _: &'static str =
-                $name;
+            let _: &'static str = $target;
+            let _: &'static str = $name;
         }
 
         $crate::MetricTimer::disabled()
     }};
 
-    (
-        $name:literal
-        $(,)?
-    ) => {
-        $crate::timer!(
-            target: module_path!(),
-            $name,
-        )
+    ($name:literal $(,)?) => {
+        $crate::timer!(target: module_path!(), $name)
     };
 }
