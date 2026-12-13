@@ -13,15 +13,15 @@ use screenshot::write_portrait_png;
 #[derive(Debug, Args)]
 pub struct DeviceArgs {
     /// Serial port path (auto-detects ESP32-S3 USB-Serial-JTAG if omitted)
-    #[arg(short, long)]
+    #[arg(short, long, global = true)]
     pub port: Option<String>,
 
     /// Serial I/O timeout per command in milliseconds
-    #[arg(long, default_value_t = 15_000)]
+    #[arg(long, global = true, default_value_t = 15_000)]
     pub timeout_ms: u64,
 
     /// Emit machine-readable JSON output
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub json: bool,
 
     #[command(subcommand)]

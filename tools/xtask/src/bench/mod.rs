@@ -1,7 +1,13 @@
 use std::{
     fs::{self, File},
+    io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -48,7 +54,7 @@ pub struct BenchArgs {
     pub attach: bool,
 
     /// Max time to wait for firmware boot + ping after flash/reboot (ms)
-    #[arg(long, default_value_t = 30_000)]
+    #[arg(long, default_value_t = 90_000)]
     pub boot_timeout_ms: u64,
 
     /// Per-command serial I/O timeout (ms)
@@ -96,15 +102,16 @@ struct BenchSummary {
 
 struct ProbeSession {
     child: Child,
+    ready: Arc<AtomicBool>,
+    readers: Vec<JoinHandle<()>>,
 }
 
 impl ProbeSession {
     fn spawn(attach: bool, elf: &Path, trace_log: &Path, device_log: &Path) -> Result<Self> {
-        let log_file = File::create(device_log)
-            .with_context(|| format!("failed to create {}", device_log.display()))?;
-        let err_file = log_file
-            .try_clone()
-            .context("failed to clone device log file handle")?;
+        let log_file = Arc::new(Mutex::new(
+            File::create(device_log)
+                .with_context(|| format!("failed to create {}", device_log.display()))?,
+        ));
 
         let mut cmd = Command::new("probe-rs");
         cmd.arg(if attach { "attach" } else { "run" })
@@ -117,14 +124,42 @@ impl ProbeSession {
             .arg(format!("rtt:trace={}", trace_log.display()))
             .arg(elf)
             .stdin(Stdio::null())
-            .stdout(Stdio::from(log_file))
-            .stderr(Stdio::from(err_file));
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
-        let child = cmd
+        let mut child = cmd
             .spawn()
             .context("failed to spawn `probe-rs`; is it installed on PATH?")?;
 
-        Ok(Self { child })
+        let ready = Arc::new(AtomicBool::new(attach));
+        let mut readers = Vec::new();
+        if let Some(stdout) = child.stdout.take() {
+            readers.push(spawn_log_tee(stdout, Arc::clone(&log_file), Arc::clone(&ready)));
+        }
+        if let Some(stderr) = child.stderr.take() {
+            readers.push(spawn_log_tee(stderr, Arc::clone(&log_file), Arc::clone(&ready)));
+        }
+
+        Ok(Self {
+            child,
+            ready,
+            readers,
+        })
+    }
+
+    fn wait_for_flash(&mut self, timeout: Duration, device_log: &Path) -> Result<()> {
+        let start = Instant::now();
+        while !self.ready.load(Ordering::Acquire) {
+            self.ensure_alive(device_log)?;
+            if start.elapsed() >= timeout {
+                bail!(
+                    "timed out waiting for probe-rs to finish flashing; inspect {}",
+                    device_log.display()
+                );
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        Ok(())
     }
 
     fn ensure_alive(&mut self, device_log: &Path) -> Result<()> {
@@ -151,16 +186,51 @@ impl ProbeSession {
             let deadline = Instant::now() + Duration::from_secs(3);
             while Instant::now() < deadline {
                 if self.child.try_wait()?.is_some() {
+                    for handle in self.readers.drain(..) {
+                        let _ = handle.join();
+                    }
                     return Ok(());
                 }
-                std::thread::sleep(Duration::from_millis(50));
+                thread::sleep(Duration::from_millis(50));
             }
         }
 
         let _ = self.child.kill();
         let _ = self.child.wait();
+        for handle in self.readers.drain(..) {
+            let _ = handle.join();
+        }
         Ok(())
     }
+}
+
+fn spawn_log_tee<R: std::io::Read + Send + 'static>(
+    reader: R,
+    log_file: Arc<Mutex<File>>,
+    ready: Arc<AtomicBool>,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut buf_reader = BufReader::new(reader);
+        let mut line = Vec::new();
+        while let Ok(n) = buf_reader.read_until(b'\n', &mut line) {
+            if n == 0 {
+                break;
+            }
+            if !ready.load(Ordering::Relaxed) {
+                let text = String::from_utf8_lossy(&line);
+                if text.contains("Finished in")
+                    || text.contains("USB serial control task started")
+                    || text.contains("InkPaper X4 Pro boot")
+                {
+                    ready.store(true, Ordering::Release);
+                }
+            }
+            if let Ok(mut file) = log_file.lock() {
+                let _ = file.write_all(&line);
+            }
+            line.clear();
+        }
+    })
 }
 
 impl Drop for ProbeSession {
@@ -214,6 +284,13 @@ pub fn run(args: BenchArgs) -> Result<()> {
 
     let cmd_timeout = Duration::from_millis(args.timeout_ms);
     let boot_timeout = Duration::from_millis(args.boot_timeout_ms);
+
+    if let Some(session) = probe.as_mut()
+        && !args.attach
+    {
+        eprintln!("[bench] flashing firmware via probe-rs...");
+        session.wait_for_flash(boot_timeout, &device_log_path)?;
+    }
 
     let run_start = Instant::now();
     eprintln!("[bench] waiting for device control port...");

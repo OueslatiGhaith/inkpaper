@@ -395,11 +395,8 @@ async fn handle_command(tx: &mut UsbSerialJtagTx<'static, esp_hal::Async>, line:
                 PHYSICAL_HEIGHT,
                 shot.frame_id,
             );
-            if send_bytes_no_flush(tx, header.as_bytes()).await.is_ok() {
-                let total = header.len() + shot.bytes.len();
-                if send_bytes_no_flush(tx, &shot.bytes).await.is_ok() && total.is_multiple_of(64) {
-                    let _ = with_timeout(TX_TIMEOUT, tx.flush()).await;
-                }
+            if send_bytes(tx, header.as_bytes()).await.is_ok() {
+                let _ = send_bytes(tx, &shot.bytes).await;
             }
         }
         "trace-mark" => {
