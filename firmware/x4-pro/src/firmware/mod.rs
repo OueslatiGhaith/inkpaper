@@ -116,7 +116,7 @@ async fn main(spawner: Spawner) -> ! {
                     name: "defmt"
                 }
                 1: {
-                    size: 4096,
+                    size: 12288,
                     mode: rtt_target::ChannelMode::NoBlockSkip,
                     name: "trace"
                 }

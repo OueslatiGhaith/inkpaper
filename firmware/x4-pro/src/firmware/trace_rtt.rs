@@ -40,22 +40,45 @@ struct RttLineWriter<'a, const N: usize> {
     channel: &'a mut UpChannel,
     bytes: [u8; N],
     len: usize,
+    /// Set once the host fails to drain the RTT channel within the bounded wait,
+    /// avoiding repeated stalls when running without a connected debugger.
+    stalled: bool,
 }
 
 impl<'a, const N: usize> RttLineWriter<'a, N> {
+    const DRAIN_WAIT_MICROS: u64 = 150_000;
+
     fn new(channel: &'a mut UpChannel) -> Self {
         Self {
             channel,
             bytes: [0; N],
             len: 0,
+            stalled: false,
         }
     }
 
-    fn flush(&mut self) {
-        if self.len > 0 {
-            self.channel.write(&self.bytes[..self.len]);
-            self.len = 0;
+    fn flush(&mut self) -> fmt::Result {
+        if self.len == 0 {
+            return Ok(());
         }
+        if self.stalled {
+            self.len = 0;
+            return Err(fmt::Error);
+        }
+        let mut written = self.channel.write(&self.bytes[..self.len]);
+        if written == 0 {
+            let start = Instant::now();
+            while written == 0 && start.elapsed().as_micros() < Self::DRAIN_WAIT_MICROS {
+                written = self.channel.write(&self.bytes[..self.len]);
+            }
+            if written == 0 {
+                self.stalled = true;
+                self.len = 0;
+                return Err(fmt::Error);
+            }
+        }
+        self.len = 0;
+        Ok(())
     }
 }
 
@@ -63,12 +86,12 @@ impl<const N: usize> Write for RttLineWriter<'_, N> {
     fn write_str(&mut self, value: &str) -> fmt::Result {
         for byte in value.as_bytes() {
             if self.len == self.bytes.len() {
-                self.flush();
+                self.flush()?;
             }
             self.bytes[self.len] = *byte;
             self.len += 1;
             if *byte == b'\n' {
-                self.flush();
+                self.flush()?;
             }
         }
         Ok(())
@@ -80,9 +103,9 @@ fn rtt_sink(capture: &TraceCapture) {
 
     if let Some(ref mut channel) = channel {
         let mut writer = RttLineWriter::<512>::new(channel);
-        if inkpaper_trace::write_text_capture(capture, &mut writer).is_ok() {
-            writer.flush();
-        } else {
+        let ok = inkpaper_trace::write_text_capture(capture, &mut writer).is_ok()
+            && writer.flush().is_ok();
+        if !ok && !writer.stalled {
             channel.write(b"trace/v5 encode_error id=0\n");
         }
     }
