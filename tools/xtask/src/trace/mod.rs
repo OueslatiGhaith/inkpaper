@@ -67,7 +67,7 @@ fn default_output_path(input: &Path) -> PathBuf {
     input.with_file_name(format!("{stem}.pftrace"))
 }
 
-fn open_in_perfetto_ui(trace_path: &Path) -> Result<()> {
+pub fn open_in_perfetto_ui(trace_path: &Path) -> Result<()> {
     let bytes = fs::read(trace_path)
         .with_context(|| format!("failed to read {}", trace_path.display()))?;
 

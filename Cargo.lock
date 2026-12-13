@@ -4106,6 +4106,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
+ "toml",
  "zip",
 ]
 

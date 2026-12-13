@@ -82,6 +82,9 @@ x4-trace-report trace="target/perf/latest.trace":
 x4-trace-open trace="target/perf/latest.trace":
     cargo xtask trace "{{trace}}" --open
 
+x4-bench scenario="tools/xtask/scenarios/settings_roundtrip.toml" *args="":
+    cargo xtask bench "{{scenario}}" {{args}}
+
 x4-glyph-profile output="target/perf/glyph-profile.log":
     mkdir -p target/perf
     cargo +inkpaper-esp run -p {{firmware_package}} \

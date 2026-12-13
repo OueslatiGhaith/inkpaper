@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -146,6 +146,43 @@ impl DeviceClient {
             port_path,
             reader: BufReader::new(port),
         })
+    }
+
+    /// Waits for the device serial port to appear and answer `ping` within `wait_for_boot`.
+    pub fn connect_when_ready(
+        explicit_port: Option<&str>,
+        timeout: Duration,
+        wait_for_boot: Duration,
+    ) -> Result<(Self, PingResponse)> {
+        let start = Instant::now();
+        let mut last_err = anyhow!("timed out waiting for device");
+
+        while start.elapsed() < wait_for_boot {
+            match Self::connect(explicit_port, timeout.min(Duration::from_millis(1500))) {
+                Ok(mut client) => match client.ping() {
+                    Ok(pong) => {
+                        client.set_timeout(timeout)?;
+                        return Ok((client, pong));
+                    }
+                    Err(err) => {
+                        last_err = err;
+                    }
+                },
+                Err(err) => {
+                    last_err = err;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+
+        Err(last_err.context("device did not respond to ping before timeout"))
+    }
+
+    pub fn set_timeout(&mut self, timeout: Duration) -> Result<()> {
+        self.reader
+            .get_mut()
+            .set_timeout(timeout)
+            .context("failed to update serial port timeout")
     }
 
     pub fn port_path(&self) -> &str {
