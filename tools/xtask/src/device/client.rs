@@ -137,11 +137,11 @@ pub struct DeviceClient {
 impl DeviceClient {
     pub fn connect(explicit_port: Option<&str>, timeout: Duration) -> Result<Self> {
         let port_path = resolve_port(explicit_port)?;
-        let port = serialport::new(&port_path, 115_200)
+        let mut port = serialport::new(&port_path, 115_200)
             .timeout(timeout)
             .open()
             .with_context(|| format!("failed to open serial port `{port_path}`"))?;
-        let _ = port.clear(ClearBuffer::Input);
+        drain_startup_rx(&mut *port, timeout)?;
         Ok(Self {
             port_path,
             reader: BufReader::new(port),
@@ -345,10 +345,49 @@ impl DeviceClient {
         Ok(())
     }
 
+    pub fn trace_reset(&mut self) -> Result<()> {
+        let _ = self.request_line("trace-reset")?;
+        Ok(())
+    }
+
     pub fn reboot(&mut self) -> Result<()> {
         let _ = self.request_line("reboot")?;
         Ok(())
     }
+}
+
+/// Discards stale bytes buffered in the host TTY or ESP32-S3 USB-Serial-JTAG
+/// hardware TX FIFO (such as ROM/2nd-stage bootloader logs) right after open.
+fn drain_startup_rx(port: &mut dyn SerialPort, restore_timeout: Duration) -> Result<()> {
+    let _ = port.clear(ClearBuffer::Input);
+    port.set_timeout(Duration::from_millis(25))
+        .context("failed to configure serial drain timeout")?;
+
+    let deadline = Instant::now() + Duration::from_millis(250);
+    let mut buf = [0u8; 256];
+    let mut drained = 0usize;
+    while Instant::now() < deadline && drained < 16 * 1024 {
+        match port.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                drained += n;
+            }
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                break;
+            }
+            Err(_) => break,
+        }
+    }
+
+    let _ = port.clear(ClearBuffer::Input);
+    port.set_timeout(restore_timeout)
+        .context("failed to restore serial port timeout")?;
+    Ok(())
 }
 
 fn parse_ok_line(line: &str) -> Result<&str> {

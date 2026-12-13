@@ -1145,6 +1145,22 @@ pub fn capture() -> Option<TraceCapture> {
     })
 }
 
+/// Discards any buffered, unflushed spans and metrics in the active buffer.
+pub fn clear() {
+    if !is_recording() {
+        return;
+    }
+
+    critical_section::with(|cs| {
+        let mut state = TRACE.borrow(cs).borrow_mut();
+        let active = state.active_buffer;
+        state.buffers[active].reset();
+        if state.frozen.is_none() {
+            state.strings.reset();
+        }
+    });
+}
+
 /// Captures any recorded trace data and forwards it to the registered sink.
 ///
 /// Returns `true` if a non-empty capture was flushed to a sink.
@@ -1956,5 +1972,52 @@ mod tests {
         assert!(!second_text.contains("trace/v5 track "));
         assert!(!second_text.contains("trace/v5 define "));
         assert!(second_text.contains("trace/v5 span id=0"));
+    }
+
+    #[cfg(feature = "std")]
+    #[test]
+    fn text_reset_starts_standalone_session_after_truncated_capture() {
+        let _test = test_lock();
+        reset();
+        init_trace();
+
+        fn record_work() {
+            let span = crate::span!(target: "test.attach", "render", frame = 1u32);
+            drop(span);
+            crate::counter!(target: "test.attach", "ops", 3u32);
+        }
+
+        // First capture emits definitions.
+        record_work();
+        let first = capture().unwrap();
+        let mut discarded = String::new();
+        crate::write_text_capture(&first, &mut discarded).unwrap();
+        drop(first);
+
+        // Simulate buffered pre-attach work that should be discarded on clear().
+        record_work();
+        crate::clear();
+
+        // Simulate an RTT log containing a truncated earlier capture with undefined callsite
+        // followed by a reset boundary and a fresh post-reset capture.
+        let mut log = String::from(
+            "trace/v5 capture id=3 hz=240000000 at=100 spans=5 overwritten=0 metrics=0 metric_dropped=0\n\
+             21:45:18.403: trace/v5 span id=9 kind=instant track=0 depth=0 start=10 cycles=0 flow=- values=0\n",
+        );
+
+        crate::write_text_reset(&mut log).unwrap();
+
+        record_work();
+        let post_reset = capture().unwrap();
+        crate::write_text_capture(&post_reset, &mut log).unwrap();
+        drop(post_reset);
+
+        let parsed = crate::parse_captures(&log).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].spans.len(), 1);
+        assert_eq!(parsed[0].metrics.len(), 1);
+        assert_eq!(parsed[0].tracks.get(&0).map(String::as_str), Some("Core 0"));
+        assert_eq!(parsed[0].callsites[&0].name, "render");
+        assert_eq!(parsed[0].metric_definitions[&0].name, "ops");
     }
 }

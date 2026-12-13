@@ -138,6 +138,9 @@ pub enum DeviceCommand {
     /// Flush buffered trace records on the device to RTT
     TraceFlush,
 
+    /// Discard buffered trace records, reset definitions, and emit a `trace/v5 reset` marker
+    TraceReset,
+
     /// Trigger a software reset on the device
     Reboot,
 }
@@ -310,6 +313,14 @@ pub fn run(args: DeviceArgs) -> Result<()> {
                 println!("{}", serde_json::json!({ "ok": true }));
             } else {
                 println!("flushed");
+            }
+        }
+        DeviceCommand::TraceReset => {
+            client.trace_reset()?;
+            if args.json {
+                println!("{}", serde_json::json!({ "ok": true }));
+            } else {
+                println!("reset");
             }
         }
         DeviceCommand::Reboot => {

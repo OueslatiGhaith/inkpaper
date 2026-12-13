@@ -51,6 +51,7 @@ pub(crate) enum ControlRequest {
         reply: Reply<bool>,
     },
     TraceFlush(Reply<()>),
+    TraceReset(Reply<()>),
 }
 
 pub(crate) struct StatusInfo {
@@ -163,6 +164,10 @@ pub(crate) fn handle_request(
             inkpaper_trace::flush();
             reply.send(());
         }
+        ControlRequest::TraceReset(reply) => {
+            reset_trace_session();
+            reply.send(());
+        }
     }
 }
 
@@ -176,6 +181,9 @@ pub(crate) async fn control_task(usb_device: USB_DEVICE<'static>) -> ! {
     let mut line_buf: Vec<u8> = Vec::with_capacity(MAX_COMMAND_LINE_BYTES);
     let mut read_buf = [0u8; 64];
     let mut line_overflow = false;
+    // Terminate any partial bootloader log left in the USB-Serial-JTAG TX FIFO
+    // before emitting our first protocol response line.
+    let mut needs_sync_newline = true;
 
     loop {
         let count = match rx.read(&mut read_buf).await {
@@ -202,6 +210,10 @@ pub(crate) async fn control_task(usb_device: USB_DEVICE<'static>) -> ! {
                 if let Ok(line) = core::str::from_utf8(&line_buf) {
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
+                        if needs_sync_newline {
+                            needs_sync_newline = false;
+                            let _ = send_line(&mut tx, "\n").await;
+                        }
                         handle_command(&mut tx, trimmed).await;
                     }
                 } else {
@@ -414,6 +426,10 @@ async fn handle_command(tx: &mut UsbSerialJtagTx<'static, esp_hal::Async>, line:
         }
         "trace-flush" => {
             rpc::call(&CONTROL_COMMANDS, ControlRequest::TraceFlush).await;
+            let _ = send_line(tx, "ok\n").await;
+        }
+        "trace-reset" => {
+            rpc::call(&CONTROL_COMMANDS, ControlRequest::TraceReset).await;
             let _ = send_line(tx, "ok\n").await;
         }
         "reboot" => {
@@ -725,6 +741,14 @@ fn emit_trace_mark(label: &str) -> bool {
 fn emit_trace_mark(_label: &str) -> bool {
     false
 }
+
+#[cfg(feature = "trace")]
+fn reset_trace_session() {
+    crate::firmware::trace_rtt::reset_session();
+}
+
+#[cfg(not(feature = "trace"))]
+fn reset_trace_session() {}
 
 /// Interns up to 64 distinct control trace-mark labels into static PSRAM strings
 /// so `inkpaper_trace::event!` can carry dynamic host-provided labels safely.

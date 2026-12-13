@@ -41,10 +41,10 @@ pub use perfetto::{PerfettoError, build_perfetto, convert_log_to_perfetto};
 pub use recording::{
     AsyncSpan, CallsiteDefinition, CallsiteId, CaptureEntry, CapturedMetric, CapturedSpan,
     CycleClock, MAX_TRACKS, METRIC_CAPACITY, MetricId, MetricTimer, RecordedField, SinkFn, Span,
-    SpanKind, TRACE_CAPACITY, TraceCapture, TraceClock, capture, flush, init,
+    SpanKind, TRACE_CAPACITY, TraceCapture, TraceClock, capture, clear, flush, init,
 };
 #[cfg(feature = "recording")]
-pub use text::{TextEncodeError, write_text_capture};
+pub use text::{TextEncodeError, reset_text_definitions, write_text_capture, write_text_reset};
 
 #[inline(always)]
 pub fn record_metrics<T: TraceMetrics>(metrics: &T) {
@@ -56,6 +56,14 @@ pub fn record_metrics<T: TraceMetrics>(metrics: &T) {
 pub fn flush() -> bool {
     false
 }
+
+#[cfg(not(feature = "recording"))]
+#[inline(always)]
+pub fn clear() {}
+
+#[cfg(not(feature = "recording"))]
+#[inline(always)]
+pub fn reset_text_definitions() {}
 
 #[cfg(not(feature = "recording"))]
 #[derive(Debug, Default)]

@@ -131,13 +131,23 @@ impl ProbeSession {
             .spawn()
             .context("failed to spawn `probe-rs`; is it installed on PATH?")?;
 
-        let ready = Arc::new(AtomicBool::new(attach));
+        let ready = Arc::new(AtomicBool::new(false));
         let mut readers = Vec::new();
         if let Some(stdout) = child.stdout.take() {
-            readers.push(spawn_log_tee(stdout, Arc::clone(&log_file), Arc::clone(&ready)));
+            readers.push(spawn_log_tee(
+                stdout,
+                Arc::clone(&log_file),
+                Arc::clone(&ready),
+                attach,
+            ));
         }
         if let Some(stderr) = child.stderr.take() {
-            readers.push(spawn_log_tee(stderr, Arc::clone(&log_file), Arc::clone(&ready)));
+            readers.push(spawn_log_tee(
+                stderr,
+                Arc::clone(&log_file),
+                Arc::clone(&ready),
+                attach,
+            ));
         }
 
         Ok(Self {
@@ -160,6 +170,44 @@ impl ProbeSession {
             thread::sleep(Duration::from_millis(100));
         }
         Ok(())
+    }
+
+    /// Waits for `probe-rs attach` to connect to RTT, drains any pre-attach
+    /// bytes, and verifies that a `trace/v5 reset` marker has landed in
+    /// `trace_log` so subsequent captures form a standalone trace session.
+    fn wait_for_attach(
+        &mut self,
+        client: &mut DeviceClient,
+        trace_log: &Path,
+        timeout: Duration,
+        device_log: &Path,
+    ) -> Result<()> {
+        let start = Instant::now();
+        let mut last_reset = None;
+        while start.elapsed() < timeout {
+            self.ensure_alive(device_log)?;
+
+            let should_send_reset = match last_reset {
+                None => true,
+                Some(at) => Instant::now().saturating_duration_since(at) >= Duration::from_millis(400),
+            };
+            if should_send_reset {
+                client.trace_reset()?;
+                last_reset = Some(Instant::now());
+            }
+
+            if file_contains_trace_reset(trace_log) {
+                return Ok(());
+            }
+
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        bail!(
+            "timed out waiting for probe-rs attach to record `trace/v5 reset` in {}; inspect {}",
+            trace_log.display(),
+            device_log.display()
+        );
     }
 
     fn ensure_alive(&mut self, device_log: &Path) -> Result<()> {
@@ -204,10 +252,21 @@ impl ProbeSession {
     }
 }
 
+fn file_contains_trace_reset(path: &Path) -> bool {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return false;
+    };
+    raw.lines().any(|line| {
+        line.split_once("trace/v5 ")
+            .is_some_and(|(_, record)| record.trim() == "reset")
+    })
+}
+
 fn spawn_log_tee<R: std::io::Read + Send + 'static>(
     reader: R,
     log_file: Arc<Mutex<File>>,
     ready: Arc<AtomicBool>,
+    attach: bool,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         let mut buf_reader = BufReader::new(reader);
@@ -218,10 +277,17 @@ fn spawn_log_tee<R: std::io::Read + Send + 'static>(
             }
             if !ready.load(Ordering::Relaxed) {
                 let text = String::from_utf8_lossy(&line);
-                if text.contains("Finished in")
-                    || text.contains("USB serial control task started")
-                    || text.contains("InkPaper X4 Pro boot")
-                {
+                let is_ready = if attach {
+                    text.contains("[defmt]")
+                        || text.contains("[trace]")
+                        || text.contains("control cmd:")
+                        || text.contains("trace/v5")
+                } else {
+                    text.contains("Finished in")
+                        || text.contains("USB serial control task started")
+                        || text.contains("InkPaper X4 Pro boot")
+                };
+                if is_ready {
                     ready.store(true, Ordering::Release);
                 }
             }
@@ -309,6 +375,14 @@ pub fn run(args: BenchArgs) -> Result<()> {
         initial_idle.screen,
         initial_idle.frame,
     );
+
+    if let Some(session) = probe.as_mut()
+        && args.attach
+        && pong.trace
+    {
+        eprintln!("[bench] syncing RTT trace session for --attach...");
+        session.wait_for_attach(&mut client, &trace_log_path, boot_timeout, &device_log_path)?;
+    }
 
     let mut screenshots = Vec::new();
     let mut step_reports = Vec::with_capacity(scenario.steps.len());
@@ -582,6 +656,10 @@ fn execute_step(
         Step::TraceFlush => {
             client.trace_flush()?;
             "trace_flush".to_owned()
+        }
+        Step::TraceReset => {
+            client.trace_reset()?;
+            "trace_reset".to_owned()
         }
         Step::Reboot { wait_boot_ms } => {
             client.reboot()?;

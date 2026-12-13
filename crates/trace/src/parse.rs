@@ -205,6 +205,10 @@ struct OpenCapture {
 }
 
 /// Parses all `trace/v5` captures from a raw log or RTT channel capture.
+///
+/// If one or more `trace/v5 reset` session boundaries appear (for example when
+/// attaching to an already-running device), parsing begins after the last
+/// reset marker so pre-attach or truncated earlier captures are ignored.
 pub fn parse_captures(log: &str) -> Result<Vec<ParsedCapture>, ParseError> {
     let mut captures = Vec::new();
     let mut current: Option<OpenCapture> = None;
@@ -214,7 +218,17 @@ pub fn parse_captures(log: &str) -> Result<Vec<ParsedCapture>, ParseError> {
     let mut callsites: BTreeMap<u16, ParsedCallsite> = BTreeMap::new();
     let mut metric_definitions: BTreeMap<u16, ParsedMetricDefinition> = BTreeMap::new();
 
-    for (line_index, line) in log.lines().enumerate() {
+    let start_line_index = log
+        .lines()
+        .enumerate()
+        .filter_map(|(idx, line)| {
+            let (_, record) = line.split_once("trace/v5 ")?;
+            (record.trim() == "reset").then_some(idx + 1)
+        })
+        .last()
+        .unwrap_or(0);
+
+    for (line_index, line) in log.lines().enumerate().skip(start_line_index) {
         let Some((_, record)) = line.split_once("trace/v5 ") else {
             continue;
         };

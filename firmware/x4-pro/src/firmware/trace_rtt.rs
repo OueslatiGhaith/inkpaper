@@ -123,3 +123,27 @@ pub(super) fn init(channel: UpChannel) {
     });
     inkpaper_trace::init(&TRACE_CLOCK, Some(rtt_sink));
 }
+
+/// Discards buffered trace data, resets text definitions, and emits a
+/// `trace/v5 reset` marker on the RTT trace channel so attached sessions
+/// produce standalone traces.
+#[cfg(feature = "control")]
+pub(super) fn reset_session() {
+    inkpaper_trace::clear();
+
+    let mut channel = critical_section::with(|cs| TRACE_CHANNEL.borrow(cs).borrow_mut().take());
+
+    if let Some(ref mut channel) = channel {
+        let mut writer = RttLineWriter::<64>::new(channel);
+        let _ = inkpaper_trace::write_text_reset(&mut writer);
+        let _ = writer.flush();
+    } else {
+        inkpaper_trace::reset_text_definitions();
+    }
+
+    if let Some(channel) = channel {
+        critical_section::with(|cs| {
+            *TRACE_CHANNEL.borrow(cs).borrow_mut() = Some(channel);
+        });
+    }
+}

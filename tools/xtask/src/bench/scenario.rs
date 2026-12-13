@@ -79,6 +79,7 @@ pub enum Step {
         label: String,
     },
     TraceFlush,
+    TraceReset,
     Reboot {
         #[serde(default)]
         wait_boot_ms: Option<u64>,

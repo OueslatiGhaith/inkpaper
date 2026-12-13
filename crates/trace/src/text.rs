@@ -106,6 +106,22 @@ pub(crate) fn reset_definitions() {
     });
 }
 
+/// Clears emitted track, callsite, and metric definitions so the next
+/// text-encoded capture re-emits every definition it references.
+pub fn reset_text_definitions() {
+    reset_definitions();
+}
+
+/// Emits a `trace/v5 reset` session boundary and clears emitted definitions so
+/// subsequent captures form a standalone trace stream.
+pub fn write_text_reset<W>(writer: &mut W) -> fmt::Result
+where
+    W: Write,
+{
+    reset_definitions();
+    writeln!(writer, "\ntrace/v5 reset")
+}
+
 fn mark_track_defined(track_id: u8) -> bool {
     critical_section::with(|cs| DEFINITIONS.borrow(cs).borrow_mut().mark_track(track_id))
 }
