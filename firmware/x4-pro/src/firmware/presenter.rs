@@ -1,5 +1,5 @@
 use inkpaper_app::AppResources;
-use inkpaper_ui::{FramePhase, PaintError, prelude::*};
+use inkpaper_ui::{PaintError, prelude::*};
 use inkpaper_ui_eink::{EInkPaintReport, EInkPainter, EInkTone, EInkUiMode};
 
 use crate::firmware::{
@@ -136,13 +136,6 @@ impl Presenter {
         runtime: &mut UiRuntime,
         frame: &mut FramebufferStorage,
     ) -> FrameUpdate {
-        #[cfg(feature = "trace")]
-        {
-            runtime.reset_performance_metrics();
-            runtime.reset_glyph_cache_metrics();
-            runtime.reset_text_paint_metrics();
-        }
-
         let frame_id = self.allocate_frame_id();
 
         // the first frame after mounting the root rebuilds and damages all of it
@@ -170,13 +163,6 @@ impl Presenter {
         frame: &mut FramebufferStorage,
         capabilities: EInkCapabilities,
     ) -> Option<FrameUpdate> {
-        #[cfg(feature = "trace")]
-        {
-            runtime.reset_performance_metrics();
-            runtime.reset_glyph_cache_metrics();
-            runtime.reset_text_paint_metrics();
-        }
-
         if runtime.render_invalidation().is_none() {
             return None;
         }
@@ -259,17 +245,15 @@ fn render_frame(
     runtime: &mut UiRuntime,
     frame: &mut FramebufferStorage,
 ) -> Option<RenderedFrame> {
-    let render_trace = inkpaper_trace::span!(
+    let _render_trace = inkpaper_trace::span!(
         target: "ui.render",
         "render",
+        flow: frame_id,
         frame = frame_id,
     );
 
     let damage = runtime
-        .prepare_frame_with(DISPLAY_SIZE, |phase| match phase {
-            FramePhase::Rebuild => inkpaper_trace::span!(target: "ui.render", "rebuild"),
-            FramePhase::Layout => inkpaper_trace::span!(target: "ui.render", "layout"),
-        })
+        .prepare_frame(DISPLAY_SIZE)
         .expect("UI rebuild capacity exceeded");
 
     if damage.is_none() {
@@ -285,33 +269,22 @@ fn render_frame(
             .with_pixel_reader(Framebuffer::pixel);
 
         {
-            let _trace = inkpaper_trace::span!(
-                target: "ui.render",
-                "clear",
-            );
-
+            let _trace = inkpaper_trace::span!(target: "ui.render", "clear");
             painter.clear_damage(damage, Color::WHITE).unwrap();
         }
 
-        let paint_report = {
-            let _trace = inkpaper_trace::span!(
-                target: "ui.render",
-                "paint",
-            );
-
-            match runtime.paint_with_damage(damage, &mut painter) {
-                Ok(report) => report.expect("painting requires a mounted root"),
-                // painting stops at the first element that fails. Present what was
-                // drawn instead of taking the device down over one bad text run
-                Err(error) => {
-                    match error {
-                        PaintError::Font(error) => defmt::error!("paint failed: {}", error),
-                        PaintError::Shape(error) => defmt::error!("paint failed: {}", error),
-                        PaintError::Painter(never) => match never {},
-                    }
-
-                    PaintReport::new(damage)
+        let paint_report = match runtime.paint_with_damage(damage, &mut painter) {
+            Ok(report) => report.expect("painting requires a mounted root"),
+            // painting stops at the first element that fails. Present what was
+            // drawn instead of taking the device down over one bad text run
+            Err(error) => {
+                match error {
+                    PaintError::Font(error) => defmt::error!("paint failed: {}", error),
+                    PaintError::Shape(error) => defmt::error!("paint failed: {}", error),
+                    PaintError::Painter(never) => match never {},
                 }
+
+                PaintReport::new(damage)
             }
         };
 
@@ -319,59 +292,9 @@ fn render_frame(
     };
 
     let physical_damage = {
-        let _trace = inkpaper_trace::span!(
-            target: "ui.render",
-            "damage",
-        );
-
+        let _trace = inkpaper_trace::span!(target: "ui.render", "damage");
         physical_damage(&display, damage)?
     };
-
-    #[cfg(feature = "trace")]
-    let framebuffer_draw_iter_pixels = display.draw_iter_pixels();
-
-    #[cfg(feature = "trace")]
-    let coverage_blitter_calls = display.coverage_blitter_calls();
-
-    #[cfg(feature = "trace")]
-    let coverage_blitter_pixels = display.coverage_blitter_pixels();
-
-    #[cfg(feature = "trace")]
-    let coverage_blitter_cycles = display.coverage_blitter_cycles();
-
-    drop(display);
-
-    // Close the outer render span before swapping the recorder buffer so this
-    // frame is part of the capture emitted below.
-    drop(render_trace);
-
-    #[cfg(feature = "trace")]
-    {
-        crate::firmware::perf::record_coverage_blitter_metrics(
-            coverage_blitter_calls,
-            coverage_blitter_pixels,
-            coverage_blitter_cycles,
-        );
-
-        crate::firmware::perf::record_ui_metrics(runtime.performance_metrics());
-
-        crate::firmware::perf::record_text_metrics(
-            runtime.text_paint_metrics(),
-            runtime.glyph_cache_metrics(),
-            runtime.glyph_cache_used_bytes(),
-            runtime.glyph_cache_capacity_bytes(),
-        );
-
-        crate::firmware::perf::record_coverage_metrics(eink_report, framebuffer_draw_iter_pixels);
-    }
-
-    #[cfg(feature = "trace")]
-    let trace_capture = inkpaper_trace::capture();
-
-    #[cfg(feature = "trace")]
-    if let Some(trace_capture) = trace_capture {
-        crate::firmware::perf::log_trace(trace_capture);
-    }
 
     Some(RenderedFrame {
         frame_id,

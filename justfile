@@ -4,7 +4,8 @@ firmware_package := "inkpaper-x4-pro"
 simulator_package := "inkpaper-simulator"
 x4_pro_target := "xtensa-esp32s3-none-elf"
 
-firmware_elf := "target/" + x4_pro_target + "/firmware/" + firmware_package 
+firmware_elf := "target/" + x4_pro_target + "/firmware/" + firmware_package
+profiling_elf := "target/" + x4_pro_target + "/profiling/" + firmware_package
 
 default:
     @just --list
@@ -34,34 +35,36 @@ x4-flash:
     cargo +inkpaper-esp build -p {{firmware_package}} --target {{x4_pro_target}} --profile firmware
     probe-rs download --chip esp32s3 {{firmware_elf}} --preverify --start
 
-x4-trace:
-    cargo +inkpaper-esp run -p {{firmware_package}} \
-        --target {{x4_pro_target}} \
-        --profile profiling \
-        --features trace
-
-x4-trace-log output="target/perf/latest-trace.log":
+x4-trace output="target/perf/latest.trace":
     mkdir -p target/perf/trace-history
     if [[ -f "{{output}}" ]]; then \
-        cp "{{output}}" target/perf/before-trace.log; \
         stamp="$(date '+%Y%m%d-%H%M%S')"; \
-        archive="target/perf/trace-history/trace-${stamp}.log"; \
+        archive="target/perf/trace-history/trace-${stamp}.trace"; \
         suffix=1; \
         while [[ -e "${archive}" ]]; do \
-            archive="target/perf/trace-history/trace-${stamp}-${suffix}.log"; \
+            archive="target/perf/trace-history/trace-${stamp}-${suffix}.trace"; \
             suffix=$((suffix + 1)); \
         done; \
         mv "{{output}}" "${archive}"; \
-        echo "previous run:   target/perf/before-trace.log"; \
         echo "archived trace: ${archive}"; \
     fi
-    just x4-trace 2>&1 | tee "{{output}}"
+    cargo +inkpaper-esp build -p {{firmware_package}} \
+        --target {{x4_pro_target}} \
+        --profile profiling \
+        --features trace
+    probe-rs run \
+        --chip=esp32s3 \
+        --preverify \
+        --always-print-stacktrace \
+        --target-output-file "rtt:trace={{output}}" \
+        --log-format '{t:dimmed} {L:severity:bold} {s:werror}\n\t{fff:dimmed}:{l:dimmed}' \
+        "{{profiling_elf}}"
 
-x4-trace-report log="target/perf/latest-trace.log":
-    cargo xtask trace "{{log}}"
+x4-trace-report trace="target/perf/latest.trace":
+    cargo xtask trace "{{trace}}"
 
-x4-trace-open log="target/perf/latest-trace.log":
-    cargo xtask trace "{{log}}" --open
+x4-trace-open trace="target/perf/latest.trace":
+    cargo xtask trace "{{trace}}" --open
 
 x4-glyph-profile output="target/perf/glyph-profile.log":
     mkdir -p target/perf

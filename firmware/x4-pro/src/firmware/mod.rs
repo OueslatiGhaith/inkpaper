@@ -64,8 +64,6 @@ mod frontlight;
 mod glyph_profile;
 mod i2c_bus;
 mod input;
-#[cfg(feature = "trace")]
-mod perf;
 mod platform;
 mod power;
 mod power_button;
@@ -78,6 +76,8 @@ mod sleep_pins;
 mod storage;
 mod suspend;
 mod touch;
+#[cfg(feature = "trace")]
+mod trace_rtt;
 mod usb_mass_storage;
 mod wifi;
 
@@ -101,22 +101,36 @@ enum InputAction {
 
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
+    #[cfg(not(feature = "trace"))]
     rtt_target::rtt_init_defmt!();
+
+    #[cfg(feature = "trace")]
+    let trace_rtt_channel = {
+        let channels = rtt_target::rtt_init! {
+            up: {
+                0: {
+                    size: 1024,
+                    mode: rtt_target::ChannelMode::NoBlockSkip,
+                    name: "defmt"
+                }
+                1: {
+                    size: 4096,
+                    mode: rtt_target::ChannelMode::NoBlockSkip,
+                    name: "trace"
+                }
+            }
+        };
+        rtt_target::set_defmt_channel(channels.up.0);
+        channels.up.1
+    };
+
     info!("InkPaper X4 Pro boot");
 
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
     #[cfg(feature = "trace")]
-    {
-        static TRACE_CLOCK: inkpaper_trace::CycleClock = inkpaper_trace::CycleClock::new(
-            esp_hal::xtensa_lx::timer::get_cycle_count,
-            perf::CLOCK_HZ,
-            perf::trace_monotonic_ticks,
-            perf::TRACE_MONOTONIC_HZ,
-        );
-        inkpaper_trace::init(&TRACE_CLOCK, None);
-    }
+    trace_rtt::init(trace_rtt_channel);
 
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
     // the WiFi driver allocates from internal RAM only. Registered after PSRAM,
@@ -331,6 +345,7 @@ async fn main(spawner: Spawner) -> ! {
         .await
         .unwrap();
     info!("initial display complete");
+    inkpaper_trace::flush();
 
     if runtime
         .update(app, |app, cx| app.request_frontlight_apply(cx))
@@ -363,6 +378,7 @@ async fn main(spawner: Spawner) -> ! {
     let mut auto_sleep = AutoSleep::new();
 
     loop {
+        inkpaper_trace::flush();
         let mut action = InputAction::Continue;
         let deferred = app_service.has_deferred_work();
 

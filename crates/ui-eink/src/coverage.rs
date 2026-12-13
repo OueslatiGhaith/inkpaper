@@ -199,13 +199,6 @@ where
 
     if width == 0 || height == 0 {
         record_coverage_trace(0, 0);
-
-        #[cfg(feature = "metrics")]
-        report.record_coverage_bitmap(0, 0);
-
-        #[cfg(not(feature = "metrics"))]
-        let _ = report;
-
         return Ok(());
     }
 
@@ -239,7 +232,7 @@ where
                         return None;
                     }
 
-                    if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
+                    if inkpaper_trace::__private::enabled() {
                         accepted += 1;
                     }
 
@@ -249,12 +242,6 @@ where
             let result = target.draw_iter(pixels);
 
             record_coverage_trace(samples, accepted);
-
-            #[cfg(feature = "metrics")]
-            report.record_coverage_bitmap(samples, accepted);
-
-            #[cfg(not(feature = "metrics"))]
-            let _ = report;
 
             result
         }
@@ -280,13 +267,6 @@ where
 
                 if let Some(accepted) = blitter(target, bitmap) {
                     record_coverage_trace(samples, accepted);
-
-                    #[cfg(feature = "metrics")]
-                    report.record_coverage_bitmap(samples, accepted);
-
-                    #[cfg(not(feature = "metrics"))]
-                    let _ = report;
-
                     return Ok(());
                 }
             }
@@ -304,7 +284,7 @@ where
                         return None;
                     }
 
-                    if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
+                    if inkpaper_trace::__private::enabled() {
                         accepted += 1;
                     }
 
@@ -314,12 +294,6 @@ where
             let result = target.draw_iter(pixels);
 
             record_coverage_trace(samples, accepted);
-
-            #[cfg(feature = "metrics")]
-            report.record_coverage_bitmap(samples, accepted);
-
-            #[cfg(not(feature = "metrics"))]
-            let _ = report;
 
             result
         }
@@ -346,7 +320,7 @@ where
                             return None;
                         }
 
-                        if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
+                        if inkpaper_trace::__private::enabled() {
                             accepted += 1;
                         }
 
@@ -380,18 +354,12 @@ where
 
                 target.draw_iter(core::iter::once(EgPixel(point, color)))?;
 
-                if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
+                if inkpaper_trace::__private::enabled() {
                     accepted += 1;
                 }
             }
 
             record_coverage_trace(samples, accepted);
-
-            #[cfg(feature = "metrics")]
-            report.record_coverage_bitmap(samples, accepted);
-
-            #[cfg(not(feature = "metrics"))]
-            let _ = report;
 
             Ok(())
         }
