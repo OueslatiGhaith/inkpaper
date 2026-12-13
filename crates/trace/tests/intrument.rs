@@ -2,7 +2,7 @@
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use inkpaper_trace::{capture, init, instrument};
+use inkpaper_trace::{CycleClock, capture, init, instrument};
 
 static CYCLE_CLOCK: AtomicU32 = AtomicU32::new(0);
 
@@ -16,12 +16,16 @@ fn monotonic_clock() -> u64 {
     MONOTONIC_CLOCK.load(Ordering::Relaxed)
 }
 
+static CLOCK: CycleClock = CycleClock::new(cycle_clock, 240_000_000, monotonic_clock, 1_000_000);
+
 #[instrument(
     target = "test.instrument",
     name = "work",
+    flow = value.unsigned_abs(),
     fields(
         value,
         positive = value > 0,
+        mode = "sync",
     ),
 )]
 fn work(value: i32) -> i32 {
@@ -54,7 +58,7 @@ fn instrument_records_functions_and_methods() {
 
     MONOTONIC_CLOCK.store(0, Ordering::Relaxed);
 
-    init(cycle_clock, 240_000_000, monotonic_clock, 1_000_000);
+    init(&CLOCK, None);
 
     CYCLE_CLOCK.store(110, Ordering::Relaxed);
 
@@ -82,9 +86,14 @@ fn instrument_records_functions_and_methods() {
 
     assert_eq!(function.field(0).unwrap().value().as_i32(), Some(7));
 
+    assert_eq!(function.flow_id(), Some(7));
     assert_eq!(function.field(1).unwrap().name(), "positive");
 
     assert_eq!(function.field(1).unwrap().value().as_bool(), Some(true));
+
+    assert_eq!(function.field(2).unwrap().name(), "mode");
+
+    assert_eq!(function.field(2).unwrap().value().as_str(), Some("sync"));
 
     let method = capture.span(1).unwrap();
 

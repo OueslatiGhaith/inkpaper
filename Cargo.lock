@@ -2276,6 +2276,7 @@ name = "inkpaper-trace"
 version = "0.1.0"
 dependencies = [
  "critical-section",
+ "defmt 1.1.1",
  "inkpaper-trace-macros",
 ]
 

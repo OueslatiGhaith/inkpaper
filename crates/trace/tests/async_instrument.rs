@@ -7,7 +7,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use inkpaper_trace::{SpanKind, capture, init, instrument};
+use inkpaper_trace::{CycleClock, SpanKind, capture, init, instrument};
 
 static CYCLE_CLOCK: AtomicU32 = AtomicU32::new(0);
 
@@ -20,6 +20,8 @@ fn cycle_clock() -> u32 {
 fn monotonic_clock() -> u64 {
     MONOTONIC_CLOCK.load(Ordering::Relaxed)
 }
+
+static CLOCK: CycleClock = CycleClock::new(cycle_clock, 240_000_000, monotonic_clock, 1_000_000);
 
 struct YieldOnce {
     yielded: bool,
@@ -63,7 +65,7 @@ fn instrumented_async_function_crosses_capture_boundary() {
 
     MONOTONIC_CLOCK.store(0, Ordering::Relaxed);
 
-    init(cycle_clock, 240_000_000, monotonic_clock, 1_000_000);
+    init(&CLOCK, None);
 
     CYCLE_CLOCK.store(110, Ordering::Relaxed);
 

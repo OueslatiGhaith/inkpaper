@@ -65,41 +65,28 @@ fn instrument_block(signature: &Signature, args: &InstrumentArgs, original: Bloc
 
     let fields = args.fields.as_deref().unwrap_or(&[]);
 
-    let span = match fields {
-        [] => quote! { #span_macro!(target: #target, #name) },
-        [field] => {
-            let field_name = &field.name;
-            let value = &field.value;
+    let field_assignments = fields.iter().map(|field| {
+        let field_name = &field.name;
+        let value = &field.value;
+        quote! { #field_name = #value }
+    });
 
-            quote! {
-                #span_macro!(
-                    target: #target,
-                    #name,
-                    #field_name = #value,
-                )
-            }
-        }
-
-        [first, second] => {
-            let first_name = &first.name;
-            let first_value = &first.value;
-
-            let second_name = &second.name;
-            let second_value = &second.value;
-
-            quote! {
-                #span_macro!(
-                    target: #target,
-                    #name,
-                    #first_name = #first_value,
-                    #second_name = #second_value,
-                )
-            }
-        }
-
-        _ => {
-            unreachable!("InstrumentArgs rejects more than two fields")
-        }
+    let span = match &args.flow {
+        Some(flow) => quote! {
+            #span_macro!(
+                target: #target,
+                #name,
+                flow: #flow
+                #(, #field_assignments)*
+            )
+        },
+        None => quote! {
+            #span_macro!(
+                target: #target,
+                #name
+                #(, #field_assignments)*
+            )
+        },
     };
 
     let guard = Ident::new("__inkpaper_trace_guard", Span::mixed_site());
@@ -115,6 +102,7 @@ fn instrument_block(signature: &Signature, args: &InstrumentArgs, original: Bloc
 struct InstrumentArgs {
     target: Option<LitStr>,
     name: Option<LitStr>,
+    flow: Option<Expr>,
     fields: Option<Vec<FieldArg>>,
 }
 
@@ -151,6 +139,16 @@ impl Parse for InstrumentArgs {
                     args.name = Some(input.parse::<LitStr>()?);
                 }
 
+                "flow" => {
+                    if args.flow.is_some() {
+                        return Err(syn::Error::new(key.span(), "duplicate `flow` argument"));
+                    }
+
+                    input.parse::<Token![=]>()?;
+
+                    args.flow = Some(input.parse::<Expr>()?);
+                }
+
                 "fields" => {
                     if args.fields.is_some() {
                         return Err(syn::Error::new(key.span(), "duplicate `fields` argument"));
@@ -174,10 +172,10 @@ impl Parse for InstrumentArgs {
                             ));
                         }
 
-                        if fields.len() == 2 {
+                        if fields.len() == 4 {
                             return Err(syn::Error::new(
                                 name.span(),
-                                "`#[instrument]` supports at most two fields",
+                                "`#[instrument]` supports at most four fields",
                             ));
                         }
 
@@ -205,7 +203,7 @@ impl Parse for InstrumentArgs {
                         key.span(),
                         concat!(
                             "unknown `#[instrument]` argument; ",
-                            "expected `target`, `name`, or `fields`",
+                            "expected `target`, `name`, `flow`, or `fields`",
                         ),
                     ));
                 }
@@ -355,13 +353,15 @@ mod tests {
     }
 
     #[test]
-    fn rejects_more_than_two_fields() {
+    fn rejects_more_than_four_fields() {
         let error = expand_instrument(
             quote! {
                 fields(
                     first = 1,
                     second = 2,
                     third = 3,
+                    fourth = 4,
+                    fifth = 5,
                 )
             },
             quote! {
@@ -372,8 +372,30 @@ mod tests {
 
         assert_eq!(
             error.to_string(),
-            "`#[instrument]` supports at most two fields",
+            "`#[instrument]` supports at most four fields",
         );
+    }
+
+    #[test]
+    fn instruments_flow_and_four_fields() {
+        let expanded = expand_instrument(
+            quote! {
+                target = "display.present",
+                flow = frame_id,
+                fields(frame_id, mode = "fast", bytes = 4u32, full = true)
+            },
+            quote! {
+                fn present(frame_id: u32) {
+                    let _ = frame_id;
+                }
+            },
+        )
+        .unwrap()
+        .to_string();
+
+        assert!(expanded.contains("flow : frame_id"));
+        assert!(expanded.contains("mode = \"fast\""));
+        assert!(expanded.contains("full = true"));
     }
 
     #[test]
@@ -410,7 +432,7 @@ mod tests {
             error.to_string(),
             concat!(
                 "unknown `#[instrument]` argument; ",
-                "expected `target`, `name`, or `fields`",
+                "expected `target`, `name`, `flow`, or `fields`",
             ),
         );
     }

@@ -2,7 +2,7 @@
 
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use inkpaper_trace::{MetricKind, TraceMetrics, capture, init};
+use inkpaper_trace::{CycleClock, MetricKind, TraceMetrics, capture, init};
 
 static CYCLE_CLOCK: AtomicU32 = AtomicU32::new(0);
 static MONOTONIC_CLOCK: AtomicU64 = AtomicU64::new(0);
@@ -14,6 +14,8 @@ fn cycle_clock() -> u32 {
 fn monotonic_clock() -> u64 {
     MONOTONIC_CLOCK.load(Ordering::Relaxed)
 }
+
+static CLOCK: CycleClock = CycleClock::new(cycle_clock, 240_000_000, monotonic_clock, 1_000_000);
 
 #[derive(Default, TraceMetrics)]
 #[trace(target = "ui", skip_zero)]
@@ -34,7 +36,7 @@ struct SampleMetrics {
 fn derive_trace_metrics_emits_configured_fields() {
     CYCLE_CLOCK.store(100, Ordering::Relaxed);
     MONOTONIC_CLOCK.store(0, Ordering::Relaxed);
-    init(cycle_clock, 240_000_000, monotonic_clock, 1_000_000);
+    init(&CLOCK, None);
 
     let metrics = SampleMetrics {
         nodes_mounted: 12,

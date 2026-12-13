@@ -57,13 +57,6 @@ pub(crate) fn expand_trace_metrics(input: TokenStream) -> syn::Result<TokenStrea
 
         let kind = field_args.kind.unwrap_or(MetricMacroKind::Gauge);
 
-        if kind == MetricMacroKind::Counter && field_args.unit.is_some() {
-            return Err(syn::Error::new(
-                field_args.unit.unwrap().span(),
-                "`unit` is currently only supported on gauge metrics",
-            ));
-        }
-
         let emit = match (kind, &field_args.unit) {
             (MetricMacroKind::Gauge, Some(unit)) => quote! {
                 ::inkpaper_trace::gauge!(
@@ -80,7 +73,15 @@ pub(crate) fn expand_trace_metrics(input: TokenStream) -> syn::Result<TokenStrea
                     __value,
                 );
             },
-            (MetricMacroKind::Counter, _) => quote! {
+            (MetricMacroKind::Counter, Some(unit)) => quote! {
+                ::inkpaper_trace::counter!(
+                    target: #target_tokens,
+                    #metric_name,
+                    __value,
+                    unit: #unit,
+                );
+            },
+            (MetricMacroKind::Counter, None) => quote! {
                 ::inkpaper_trace::counter!(
                     target: #target_tokens,
                     #metric_name,

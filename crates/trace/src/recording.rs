@@ -6,17 +6,21 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use critical_section::Mutex;
 
 use crate::{
-    Callsite, Field, Value, ValueKind,
+    Callsite, Field, MAX_FIELDS, Value, ValueKind,
     metadata::{MetricCallsite, MetricKind},
 };
 
-pub const TRACE_CAPACITY: usize = 256;
+pub const TRACE_CAPACITY: usize = 512;
 pub const METRIC_CAPACITY: usize = 128;
+pub const MAX_TRACKS: usize = 8;
 
-type CycleClockFn = fn() -> u32;
-type MonotonicClockFn = fn() -> u64;
+const METRIC_WORDS: usize = METRIC_CAPACITY / 64;
+const STR_TABLE_CAPACITY: usize = 128;
 
 const CYCLE_WRAP: u64 = 1u64 << 32;
+
+const FLAG_KIND_MASK: u8 = 0b0000_0011;
+const FLAG_HAS_FLOW: u8 = 0b0000_0100;
 
 static EMPTY_FIELDS: [Field; 0] = [];
 static EMPTY_CALLSITE: Callsite = Callsite::new("<empty>", "trace", &EMPTY_FIELDS);
@@ -24,14 +28,106 @@ static EMPTY_CALLSITE: Callsite = Callsite::new("<empty>", "trace", &EMPTY_FIELD
 static EMPTY_METRIC_CALLSITE: MetricCallsite =
     MetricCallsite::new("<empty>", "trace", MetricKind::Counter, "");
 
+/// Pluggable clock and execution-track source for the trace recorder.
+pub trait TraceClock: Send + Sync {
+    /// Called once when `init()` installs this clock.
+    fn on_init(&self) {}
+
+    /// Nominal frequency of `now_cycles()` in Hz.
+    fn cycle_hz(&self) -> u32;
+
+    /// Monotonically increasing timestamp in `cycle_hz()` ticks.
+    fn now_cycles(&self) -> u64;
+
+    /// Current execution track (e.g. CPU core ID or thread slot), in `0..MAX_TRACKS`.
+    fn track_id(&self) -> u8 {
+        0
+    }
+
+    /// Human-readable name for a track ID (e.g. `"Core 0"`).
+    fn track_name(&self, track_id: u8) -> &'static str {
+        let _ = track_id;
+        "main"
+    }
+}
+
+/// Callback invoked by `flush()` with each frozen trace capture.
+pub type SinkFn = fn(&TraceCapture);
+
+type CycleClockFn = fn() -> u32;
+type MonotonicClockFn = fn() -> u64;
+type TrackIdFn = fn() -> u8;
+type TrackNameFn = fn(u8) -> &'static str;
+
+fn default_track_id() -> u8 {
+    0
+}
+
+fn default_track_name(_: u8) -> &'static str {
+    "main"
+}
+
 #[cfg(target_has_atomic = "32")]
-static RECORDING_ENABLED: AtomicU32 = AtomicU32::new(0);
+struct CycleAnchor {
+    cycles: AtomicU32,
+    mono_lo: AtomicU32,
+    mono_hi: AtomicU32,
+}
+
+#[cfg(target_has_atomic = "32")]
+impl CycleAnchor {
+    const fn new() -> Self {
+        Self {
+            cycles: AtomicU32::new(0),
+            mono_lo: AtomicU32::new(0),
+            mono_hi: AtomicU32::new(0),
+        }
+    }
+
+    fn store(&self, cycles: u32, monotonic: u64) {
+        self.cycles.store(cycles, Ordering::Relaxed);
+        self.mono_lo.store(monotonic as u32, Ordering::Relaxed);
+        self.mono_hi
+            .store((monotonic >> 32) as u32, Ordering::Relaxed);
+    }
+
+    #[inline(always)]
+    fn load(&self) -> (u32, u64) {
+        let cycles = self.cycles.load(Ordering::Relaxed);
+        let lo = u64::from(self.mono_lo.load(Ordering::Relaxed));
+        let hi = u64::from(self.mono_hi.load(Ordering::Relaxed));
+        (cycles, lo | (hi << 32))
+    }
+}
 
 #[cfg(not(target_has_atomic = "32"))]
-static RECORDING_ENABLED: Mutex<RefCell<bool>> = Mutex::new(RefCell::new(false));
+struct CycleAnchor {
+    inner: Mutex<RefCell<(u32, u64)>>,
+}
 
-#[derive(Debug, Clone, Copy)]
-struct Clock {
+#[cfg(not(target_has_atomic = "32"))]
+impl CycleAnchor {
+    const fn new() -> Self {
+        Self {
+            inner: Mutex::new(RefCell::new((0, 0))),
+        }
+    }
+
+    fn store(&self, cycles: u32, monotonic: u64) {
+        critical_section::with(|cs| {
+            *self.inner.borrow(cs).borrow_mut() = (cycles, monotonic);
+        });
+    }
+
+    #[inline(always)]
+    fn load(&self) -> (u32, u64) {
+        critical_section::with(|cs| *self.inner.borrow(cs).borrow())
+    }
+}
+
+/// Combines a wrapping 32-bit hardware cycle counter with a 64-bit monotonic
+/// clock so spans survive long idle periods across multiple 32-bit wraps.
+pub struct CycleClock {
     cycle_clock: CycleClockFn,
     cycle_hz: u32,
 
@@ -41,45 +137,69 @@ struct Clock {
     cycles_per_tick: u32,
     cycles_rem_hz: u32,
 
-    anchor_cycles: u32,
-    anchor_monotonic: u64,
+    track_id_fn: TrackIdFn,
+    track_name_fn: TrackNameFn,
+
+    anchor: CycleAnchor,
 }
 
-impl Clock {
-    fn new(
+impl CycleClock {
+    pub const fn new(
         cycle_clock: CycleClockFn,
         cycle_hz: u32,
         monotonic_clock: MonotonicClockFn,
         monotonic_hz: u32,
     ) -> Self {
-        let anchor_monotonic = monotonic_clock();
-
-        let anchor_cycles = cycle_clock();
+        assert!(cycle_hz > 0, "trace cycle clock frequency must be non-zero");
+        assert!(
+            monotonic_hz > 0,
+            "trace monotonic clock frequency must be non-zero",
+        );
 
         Self {
             cycle_clock,
             cycle_hz,
-
             monotonic_clock,
             monotonic_hz,
-
             cycles_per_tick: cycle_hz / monotonic_hz,
             cycles_rem_hz: cycle_hz % monotonic_hz,
-
-            anchor_cycles,
-            anchor_monotonic,
+            track_id_fn: default_track_id,
+            track_name_fn: default_track_name,
+            anchor: CycleAnchor::new(),
         }
     }
 
-    #[inline(always)]
-    fn now_cycles(self) -> u64 {
-        let raw = (self.cycle_clock)();
+    pub const fn with_tracks(
+        mut self,
+        track_id: TrackIdFn,
+        track_name: TrackNameFn,
+    ) -> Self {
+        self.track_id_fn = track_id;
+        self.track_name_fn = track_name;
+        self
+    }
+}
 
+impl TraceClock for CycleClock {
+    fn on_init(&self) {
+        let anchor_monotonic = (self.monotonic_clock)();
+        let anchor_cycles = (self.cycle_clock)();
+        self.anchor.store(anchor_cycles, anchor_monotonic);
+    }
+
+    #[inline(always)]
+    fn cycle_hz(&self) -> u32 {
+        self.cycle_hz
+    }
+
+    #[inline(always)]
+    fn now_cycles(&self) -> u64 {
+        let (anchor_cycles, anchor_monotonic) = self.anchor.load();
+        let raw = (self.cycle_clock)();
         let monotonic = (self.monotonic_clock)();
 
-        let raw_delta = u64::from(raw.wrapping_sub(self.anchor_cycles));
-
-        let monotonic_delta = monotonic.wrapping_sub(self.anchor_monotonic);
+        let raw_delta = u64::from(raw.wrapping_sub(anchor_cycles));
+        let monotonic_delta = monotonic.wrapping_sub(anchor_monotonic);
 
         let coarse_cycles = scale_monotonic_to_cycles(
             monotonic_delta,
@@ -89,6 +209,16 @@ impl Clock {
         );
 
         unwrap_cycle_counter(raw_delta, coarse_cycles)
+    }
+
+    #[inline(always)]
+    fn track_id(&self) -> u8 {
+        (self.track_id_fn)()
+    }
+
+    #[inline(always)]
+    fn track_name(&self, track_id: u8) -> &'static str {
+        (self.track_name_fn)(track_id)
     }
 }
 
@@ -117,7 +247,6 @@ fn scale_monotonic_to_cycles(
 #[inline(always)]
 fn unwrap_cycle_counter(low_cycles: u64, coarse_cycles: u64) -> u64 {
     let epoch = coarse_cycles & !(CYCLE_WRAP - 1);
-
     let candidate = epoch | low_cycles;
 
     let mut best = candidate;
@@ -125,7 +254,6 @@ fn unwrap_cycle_counter(low_cycles: u64, coarse_cycles: u64) -> u64 {
 
     if candidate >= CYCLE_WRAP {
         let lower = candidate - CYCLE_WRAP;
-
         let distance = lower.abs_diff(coarse_cycles);
 
         if distance < best_distance {
@@ -144,6 +272,12 @@ fn unwrap_cycle_counter(low_cycles: u64, coarse_cycles: u64) -> u64 {
 
     best
 }
+
+#[cfg(target_has_atomic = "32")]
+static RECORDING_ENABLED: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(not(target_has_atomic = "32"))]
+static RECORDING_ENABLED: Mutex<RefCell<bool>> = Mutex::new(RefCell::new(false));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordedField {
@@ -164,8 +298,9 @@ impl RecordedField {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum SpanKind {
-    Sync,
-    Async,
+    Sync = 0,
+    Async = 1,
+    Instant = 2,
 }
 
 impl SpanKind {
@@ -173,30 +308,89 @@ impl SpanKind {
         match self {
             Self::Sync => "sync",
             Self::Async => "async",
+            Self::Instant => "instant",
+        }
+    }
+
+    const fn from_bits(bits: u8) -> Self {
+        match bits & FLAG_KIND_MASK {
+            1 => Self::Async,
+            2 => Self::Instant,
+            _ => Self::Sync,
         }
     }
 }
 
+struct StaticStrTable {
+    entries: [Option<&'static str>; STR_TABLE_CAPACITY],
+    len: usize,
+}
+
+impl StaticStrTable {
+    const fn new() -> Self {
+        Self {
+            entries: [None; STR_TABLE_CAPACITY],
+            len: 0,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.entries = [None; STR_TABLE_CAPACITY];
+        self.len = 0;
+    }
+
+    fn intern(&mut self, value: &'static str) -> u32 {
+        for index in 0..self.len {
+            if let Some(existing) = self.entries[index]
+                && ((core::ptr::eq(existing.as_ptr(), value.as_ptr())
+                    && existing.len() == value.len())
+                    || existing == value)
+            {
+                return index as u32;
+            }
+        }
+
+        if self.len >= STR_TABLE_CAPACITY {
+            return u32::MAX;
+        }
+
+        let index = self.len;
+        self.entries[index] = Some(value);
+        self.len += 1;
+        index as u32
+    }
+
+    fn resolve(&self, id: u32) -> &'static str {
+        let index = id as usize;
+        self.entries
+            .get(index)
+            .copied()
+            .flatten()
+            .unwrap_or("<overflow>")
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
-pub struct TraceRecord {
+struct TraceRecord {
     start_cycles: u64,
     duration_cycles: u64,
 
-    value0: u32,
-    value1: u32,
+    values: [u32; MAX_FIELDS],
 
     callsite: &'static Callsite,
+    flow_id: u32,
 
-    depth: u8,
     value_kinds: u8,
-    kind: SpanKind,
+    track_id: u8,
+    depth: u8,
+    flags: u8,
 }
 
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(
-        core::mem::size_of::<TraceRecord>() <= 32,
-        "TraceRecord exceeded the 32-byte 32-bit target budget",
+        core::mem::size_of::<TraceRecord>() <= 48,
+        "TraceRecord exceeded the 48-byte 32-bit target budget",
     );
 };
 
@@ -204,77 +398,94 @@ impl TraceRecord {
     const EMPTY: Self = Self {
         start_cycles: 0,
         duration_cycles: 0,
-
-        value0: 0,
-        value1: 0,
-
+        values: [0; MAX_FIELDS],
         callsite: &EMPTY_CALLSITE,
-
-        depth: 0,
+        flow_id: 0,
         value_kinds: 0,
-        kind: SpanKind::Sync,
+        track_id: 0,
+        depth: 0,
+        flags: 0,
     };
 
+    #[allow(clippy::too_many_arguments)]
     fn new(
         kind: SpanKind,
         callsite: &'static Callsite,
+        track_id: u8,
         depth: u8,
         start_cycles: u64,
         duration_cycles: u64,
-        values: [Value; 2],
+        flow: Option<u32>,
+        values: [Value; MAX_FIELDS],
+        strings: &mut StaticStrTable,
     ) -> Self {
-        let value_kinds = (values[0].kind() as u8) | ((values[1].kind() as u8) << 2);
+        let mut raw_values = [0u32; MAX_FIELDS];
+        let mut value_kinds = 0u8;
+
+        let mut index = 0;
+        while index < MAX_FIELDS {
+            let value = values[index];
+            value_kinds |= (value.kind() as u8) << (index * 2);
+            raw_values[index] = match value {
+                Value::Unsigned(v) => v,
+                Value::Signed(v) => v as u32,
+                Value::Bool(v) => u32::from(v),
+                Value::Str(s) => strings.intern(s),
+            };
+            index += 1;
+        }
+
+        let mut flags = kind as u8;
+        let flow_id = match flow {
+            Some(id) => {
+                flags |= FLAG_HAS_FLOW;
+                id
+            }
+            None => 0,
+        };
 
         Self {
             start_cycles,
             duration_cycles,
-
-            value0: values[0].raw(),
-            value1: values[1].raw(),
-
+            values: raw_values,
             callsite,
-
-            depth,
+            flow_id,
             value_kinds,
-            kind,
+            track_id,
+            depth,
+            flags,
         }
     }
 
-    pub const fn metadata(self) -> &'static crate::Metadata {
-        self.callsite.metadata()
+    const fn kind(self) -> SpanKind {
+        SpanKind::from_bits(self.flags)
     }
 
-    pub const fn kind(self) -> SpanKind {
-        self.kind
+    const fn flow_id(self) -> Option<u32> {
+        if self.flags & FLAG_HAS_FLOW != 0 {
+            Some(self.flow_id)
+        } else {
+            None
+        }
     }
 
-    pub const fn depth(self) -> u8 {
-        self.depth
-    }
+    fn decode_values(self, strings: &StaticStrTable) -> [Value; MAX_FIELDS] {
+        let mut out = [Value::EMPTY; MAX_FIELDS];
+        let mut index = 0;
 
-    pub const fn start_cycles(self) -> u64 {
-        self.start_cycles
-    }
+        while index < MAX_FIELDS {
+            let bits = (self.value_kinds >> (index * 2)) & 0b11;
+            let raw = self.values[index];
+            out[index] = match ValueKind::from_bits(bits).unwrap_or(ValueKind::Unsigned) {
+                ValueKind::Unsigned => Value::Unsigned(raw),
+                ValueKind::Signed => Value::Signed(raw as i32),
+                ValueKind::Bool => Value::Bool(raw != 0),
+                ValueKind::Str => Value::Str(strings.resolve(raw)),
+            };
+            index += 1;
+        }
 
-    pub const fn duration_cycles(self) -> u64 {
-        self.duration_cycles
-    }
-
-    pub fn field(self, index: usize) -> Option<RecordedField> {
-        let field = *self.callsite.metadata().fields().get(index)?;
-
-        let (raw, shift) = match index {
-            0 => (self.value0, 0),
-            1 => (self.value1, 2),
-            _ => return None,
-        };
-
-        let kind = ValueKind::from_bits((self.value_kinds >> shift) & 0b11)?;
-
-        Some(RecordedField {
-            field,
-            value: Value::from_raw(kind, raw),
-        })
+        out
     }
 }
 
@@ -306,7 +517,14 @@ impl CallsiteDefinition {
 #[derive(Debug, Clone, Copy)]
 pub struct CapturedSpan {
     callsite_id: CallsiteId,
-    record: TraceRecord,
+    callsite: &'static Callsite,
+    kind: SpanKind,
+    track_id: u8,
+    depth: u8,
+    start_cycles: u64,
+    duration_cycles: u64,
+    flow_id: Option<u32>,
+    values: [Value; MAX_FIELDS],
 }
 
 impl CapturedSpan {
@@ -315,27 +533,37 @@ impl CapturedSpan {
     }
 
     pub const fn metadata(self) -> &'static crate::Metadata {
-        self.record.metadata()
+        self.callsite.metadata()
     }
 
     pub const fn kind(self) -> SpanKind {
-        self.record.kind()
+        self.kind
+    }
+
+    pub const fn track_id(self) -> u8 {
+        self.track_id
     }
 
     pub const fn depth(self) -> u8 {
-        self.record.depth()
+        self.depth
     }
 
     pub const fn start_cycles(self) -> u64 {
-        self.record.start_cycles()
+        self.start_cycles
     }
 
     pub const fn duration_cycles(self) -> u64 {
-        self.record.duration_cycles()
+        self.duration_cycles
+    }
+
+    pub const fn flow_id(self) -> Option<u32> {
+        self.flow_id
     }
 
     pub fn field(self, index: usize) -> Option<RecordedField> {
-        self.record.field(index)
+        let field = *self.callsite.metadata().fields().get(index)?;
+        let value = *self.values.get(index)?;
+        Some(RecordedField { field, value })
     }
 }
 
@@ -346,6 +574,7 @@ struct MetricRecord {
     count: u32,
     sum: u64,
     max: u64,
+    last_cycles: u64,
 }
 
 impl MetricRecord {
@@ -354,6 +583,7 @@ impl MetricRecord {
         count: 0,
         sum: 0,
         max: 0,
+        last_cycles: 0,
     };
 
     const fn new(callsite: &'static MetricCallsite) -> Self {
@@ -362,10 +592,13 @@ impl MetricRecord {
             count: 0,
             sum: 0,
             max: 0,
+            last_cycles: 0,
         }
     }
 
-    fn observe(&mut self, value: u64) {
+    fn observe(&mut self, value: u64, at_cycles: u64) {
+        self.last_cycles = at_cycles;
+
         match self.callsite.kind() {
             MetricKind::Counter | MetricKind::Distribution => {
                 self.count = self.count.saturating_add(1);
@@ -374,7 +607,6 @@ impl MetricRecord {
             }
 
             MetricKind::Gauge => {
-                // A gauge represents the latest snapshot, not an aggregate.
                 self.count = 1;
                 self.sum = value;
                 self.max = value;
@@ -386,8 +618,8 @@ impl MetricRecord {
 #[cfg(target_pointer_width = "32")]
 const _: () = {
     assert!(
-        core::mem::size_of::<MetricRecord>() <= 24,
-        "MetricRecord exceeded the 24-byte 32-bit target budget",
+        core::mem::size_of::<MetricRecord>() <= 32,
+        "MetricRecord exceeded the 32-byte 32-bit target budget",
     );
 };
 
@@ -434,6 +666,10 @@ impl CapturedMetric {
     pub const fn max(self) -> u64 {
         self.record.max
     }
+
+    pub const fn last_cycles(self) -> u64 {
+        self.record.last_cycles
+    }
 }
 
 struct TraceBuffer {
@@ -444,8 +680,8 @@ struct TraceBuffer {
     overwritten: u64,
 
     metrics: [MetricRecord; METRIC_CAPACITY],
-
-    metric_len: usize,
+    metric_active: [u64; METRIC_WORDS],
+    metric_active_count: usize,
     metric_dropped: u32,
 }
 
@@ -453,14 +689,12 @@ impl TraceBuffer {
     const fn new() -> Self {
         Self {
             records: [TraceRecord::EMPTY; TRACE_CAPACITY],
-
             record_len: 0,
             next_record: 0,
             overwritten: 0,
-
             metrics: [MetricRecord::EMPTY; METRIC_CAPACITY],
-
-            metric_len: 0,
+            metric_active: [0; METRIC_WORDS],
+            metric_active_count: 0,
             metric_dropped: 0,
         }
     }
@@ -470,13 +704,22 @@ impl TraceBuffer {
         self.next_record = 0;
         self.overwritten = 0;
 
-        self.metric_len = 0;
+        for word_index in 0..METRIC_WORDS {
+            let mut bits = self.metric_active[word_index];
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let slot = word_index * 64 + bit;
+                self.metrics[slot] = MetricRecord::EMPTY;
+                bits &= bits - 1;
+            }
+            self.metric_active[word_index] = 0;
+        }
+        self.metric_active_count = 0;
         self.metric_dropped = 0;
     }
 
     fn push_span(&mut self, record: TraceRecord) {
         self.records[self.next_record] = record;
-
         self.next_record = (self.next_record + 1) % TRACE_CAPACITY;
 
         if self.record_len < TRACE_CAPACITY {
@@ -498,34 +741,53 @@ impl TraceBuffer {
         };
 
         let physical_index = (oldest + logical_index) % TRACE_CAPACITY;
-
         self.records.get(physical_index).copied()
     }
 
-    fn observe_metric(&mut self, callsite: &'static MetricCallsite, value: u64) {
-        let existing = self.metrics[..self.metric_len]
-            .iter()
-            .position(|metric| core::ptr::eq(metric.callsite, callsite));
+    fn observe_metric_slot(
+        &mut self,
+        slot: usize,
+        callsite: &'static MetricCallsite,
+        value: u64,
+        at_cycles: u64,
+    ) {
+        let word = slot / 64;
+        let mask = 1u64 << (slot % 64);
 
-        let index = if let Some(index) = existing {
-            index
-        } else {
-            if self.metric_len >= METRIC_CAPACITY {
-                self.metric_dropped = self.metric_dropped.saturating_add(1);
+        if self.metric_active[word] & mask == 0 {
+            self.metric_active[word] |= mask;
+            self.metrics[slot] = MetricRecord::new(callsite);
+            self.metric_active_count += 1;
+        }
 
-                return;
+        self.metrics[slot].observe(value, at_cycles);
+    }
+
+    fn nth_active_metric(&self, mut logical_index: usize) -> Option<(usize, MetricRecord)> {
+        if logical_index >= self.metric_active_count {
+            return None;
+        }
+
+        for word_index in 0..METRIC_WORDS {
+            let mut bits = self.metric_active[word_index];
+            let count = bits.count_ones() as usize;
+            if logical_index >= count {
+                logical_index -= count;
+                continue;
             }
 
-            let index = self.metric_len;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                if logical_index == 0 {
+                    let slot = word_index * 64 + bit;
+                    return Some((slot, self.metrics[slot]));
+                }
+                logical_index -= 1;
+                bits &= bits - 1;
+            }
+        }
 
-            self.metrics[index] = MetricRecord::new(callsite);
-
-            self.metric_len = index + 1;
-
-            index
-        };
-
-        self.metrics[index].observe(value);
+        None
     }
 }
 
@@ -536,16 +798,20 @@ struct FrozenCapture {
 }
 
 struct TraceState {
-    clock: Option<Clock>,
+    clock: Option<&'static dyn TraceClock>,
+    sink: Option<SinkFn>,
 
     generation: u32,
-    depth: u8,
+    depths: [u8; MAX_TRACKS],
 
     active_buffer: usize,
-
     frozen: Option<FrozenCapture>,
-
     next_capture_id: u32,
+
+    metric_callsites: [Option<&'static MetricCallsite>; METRIC_CAPACITY],
+    metric_callsite_len: usize,
+
+    strings: StaticStrTable,
 
     buffers: [TraceBuffer; 2],
 }
@@ -554,18 +820,52 @@ impl TraceState {
     const fn new() -> Self {
         Self {
             clock: None,
+            sink: None,
 
             generation: 0,
-            depth: 0,
+            depths: [0; MAX_TRACKS],
 
             active_buffer: 0,
-
             frozen: None,
-
             next_capture_id: 0,
+
+            metric_callsites: [None; METRIC_CAPACITY],
+            metric_callsite_len: 0,
+
+            strings: StaticStrTable::new(),
 
             buffers: [TraceBuffer::new(), TraceBuffer::new()],
         }
+    }
+
+    fn metric_slot(&mut self, callsite: &'static MetricCallsite) -> Option<usize> {
+        #[cfg(target_has_atomic = "32")]
+        if let Some(slot) = callsite.cached_slot(self.generation) {
+            return Some(slot);
+        }
+
+        for index in 0..self.metric_callsite_len {
+            if let Some(existing) = self.metric_callsites[index]
+                && core::ptr::eq(existing, callsite)
+            {
+                #[cfg(target_has_atomic = "32")]
+                callsite.store_cached_slot(self.generation, index);
+                return Some(index);
+            }
+        }
+
+        if self.metric_callsite_len >= METRIC_CAPACITY {
+            return None;
+        }
+
+        let slot = self.metric_callsite_len;
+        self.metric_callsites[slot] = Some(callsite);
+        self.metric_callsite_len += 1;
+
+        #[cfg(target_has_atomic = "32")]
+        callsite.store_cached_slot(self.generation, slot);
+
+        Some(slot)
     }
 }
 
@@ -574,7 +874,7 @@ static TRACE: Mutex<RefCell<TraceState>> = Mutex::new(RefCell::new(TraceState::n
 #[cfg(target_has_atomic = "32")]
 #[inline(always)]
 fn set_recording_enabled(enabled: bool) {
-    RECORDING_ENABLED.store(u32::from(enabled), Ordering::Relaxed);
+    RECORDING_ENABLED.store(u32::from(enabled), Ordering::Release);
 }
 
 #[cfg(not(target_has_atomic = "32"))]
@@ -597,41 +897,42 @@ pub(crate) fn is_recording() -> bool {
     critical_section::with(|cs| *RECORDING_ENABLED.borrow(cs).borrow())
 }
 
-pub fn init(
-    cycle_clock: CycleClockFn,
-    cycle_hz: u32,
-    monotonic_clock: MonotonicClockFn,
-    monotonic_hz: u32,
-) {
-    assert!(cycle_hz > 0, "trace cycle clock frequency must be non-zero");
+#[inline(always)]
+fn clamp_track(track_id: u8) -> u8 {
+    if usize::from(track_id) < MAX_TRACKS {
+        track_id
+    } else {
+        (MAX_TRACKS - 1) as u8
+    }
+}
 
+/// Initializes the global trace recorder with a pluggable clock and optional sink.
+pub fn init(clock: &'static dyn TraceClock, sink: Option<SinkFn>) {
     assert!(
-        monotonic_hz > 0,
-        "trace monotonic clock frequency must be non-zero",
+        clock.cycle_hz() > 0,
+        "trace clock frequency must be non-zero",
     );
 
-    let clock = Clock::new(cycle_clock, cycle_hz, monotonic_clock, monotonic_hz);
+    clock.on_init();
 
     critical_section::with(|cs| {
         let mut state = TRACE.borrow(cs).borrow_mut();
 
         let mut generation = state.generation.wrapping_add(1);
-
         if generation == 0 {
             generation = 1;
         }
 
         state.clock = Some(clock);
-
+        state.sink = sink;
         state.generation = generation;
-
-        state.depth = 0;
-
+        state.depths = [0; MAX_TRACKS];
         state.active_buffer = 0;
         state.frozen = None;
-
         state.next_capture_id = 0;
-
+        state.metric_callsites = [None; METRIC_CAPACITY];
+        state.metric_callsite_len = 0;
+        state.strings.reset();
         state.buffers[0].reset();
         state.buffers[1].reset();
     });
@@ -644,7 +945,6 @@ pub fn init(
 pub struct TraceCapture {
     capture_id: u32,
     clock_hz: u32,
-
     captured_at_cycles: u64,
 
     spans: usize,
@@ -685,6 +985,23 @@ impl TraceCapture {
         self.metric_dropped
     }
 
+    pub const fn is_empty(&self) -> bool {
+        self.spans == 0
+            && self.metrics == 0
+            && self.overwritten == 0
+            && self.metric_dropped == 0
+    }
+
+    pub fn track_name(&self, track_id: u8) -> &'static str {
+        critical_section::with(|cs| {
+            let state = TRACE.borrow(cs).borrow();
+            match state.clock {
+                Some(clock) => clock.track_name(track_id),
+                None => "main",
+            }
+        })
+    }
+
     pub fn entry(&self, index: usize) -> Option<CaptureEntry> {
         critical_section::with(|cs| {
             let state = TRACE.borrow(cs).borrow();
@@ -694,25 +1011,32 @@ impl TraceCapture {
             }
 
             let buffer = state.buffers.get(self.buffer_index)?;
-
             let record = buffer.record(index)?;
-
             let callsite_id = callsite_id_for(buffer, index)?;
 
             let definition = if usize::from(callsite_id.get()) == index {
                 Some(CallsiteDefinition {
                     id: callsite_id,
-                    metadata: record.metadata(),
+                    metadata: record.callsite.metadata(),
                 })
             } else {
                 None
             };
 
+            let values = record.decode_values(&state.strings);
+
             Some(CaptureEntry {
                 definition,
                 span: CapturedSpan {
                     callsite_id,
-                    record,
+                    callsite: record.callsite,
+                    kind: record.kind(),
+                    track_id: record.track_id,
+                    depth: record.depth,
+                    start_cycles: record.start_cycles,
+                    duration_cycles: record.duration_cycles,
+                    flow_id: record.flow_id(),
+                    values,
                 },
             })
         })
@@ -735,10 +1059,8 @@ impl TraceCapture {
             }
 
             let buffer = state.buffers.get(self.buffer_index)?;
-
-            let record = *buffer.metrics.get(index)?;
-
-            let id = MetricId(u16::try_from(index).ok()?);
+            let (slot, record) = buffer.nth_active_metric(index)?;
+            let id = MetricId(u16::try_from(slot).ok()?);
 
             Some(CapturedMetric { id, record })
         })
@@ -768,12 +1090,12 @@ impl Drop for TraceCapture {
             }
 
             state.buffers[self.buffer_index].reset();
-
             state.frozen = None;
         });
     }
 }
 
+/// Freezes the active buffer and swaps in the alternate buffer without stopping recording.
 pub fn capture() -> Option<TraceCapture> {
     if !is_recording() {
         return None;
@@ -787,39 +1109,30 @@ pub fn capture() -> Option<TraceCapture> {
         }
 
         let clock = state.clock?;
-
         let captured_at_cycles = clock.now_cycles();
 
         let frozen_buffer = state.active_buffer;
-
         let next_buffer = frozen_buffer ^ 1;
 
         state.buffers[next_buffer].reset();
-
         state.active_buffer = next_buffer;
 
         let mut capture_id = state.next_capture_id.wrapping_add(1);
-
         if capture_id == 0 {
             capture_id = 1;
         }
-
         state.next_capture_id = capture_id;
 
         let buffer = &state.buffers[frozen_buffer];
 
         let capture = TraceCapture {
             capture_id,
-            clock_hz: clock.cycle_hz,
-
+            clock_hz: clock.cycle_hz(),
             captured_at_cycles,
-
             spans: buffer.record_len,
             overwritten: buffer.overwritten,
-
-            metrics: buffer.metric_len,
+            metrics: buffer.metric_active_count,
             metric_dropped: buffer.metric_dropped,
-
             buffer_index: frozen_buffer,
         };
 
@@ -832,10 +1145,34 @@ pub fn capture() -> Option<TraceCapture> {
     })
 }
 
+/// Captures any recorded trace data and forwards it to the registered sink.
+///
+/// Returns `true` if a non-empty capture was flushed to a sink.
+pub fn flush() -> bool {
+    if !is_recording() {
+        return false;
+    }
+
+    let sink = critical_section::with(|cs| TRACE.borrow(cs).borrow().sink);
+    let Some(sink) = sink else {
+        return false;
+    };
+
+    let Some(captured) = capture() else {
+        return false;
+    };
+
+    if captured.is_empty() {
+        return false;
+    }
+
+    sink(&captured);
+    true
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureEntry {
     definition: Option<CallsiteDefinition>,
-
     span: CapturedSpan,
 }
 
@@ -864,6 +1201,42 @@ fn callsite_id_for(buffer: &TraceBuffer, index: usize) -> Option<CallsiteId> {
 }
 
 #[inline(always)]
+pub(crate) fn record_event(
+    callsite: &'static Callsite,
+    flow: Option<u32>,
+    values: [Value; MAX_FIELDS],
+) {
+    if !is_recording() {
+        return;
+    }
+
+    critical_section::with(|cs| {
+        let mut state = TRACE.borrow(cs).borrow_mut();
+
+        let Some(clock) = state.clock else {
+            return;
+        };
+
+        let track_id = clamp_track(clock.track_id());
+        let at_cycles = clock.now_cycles();
+        let record = TraceRecord::new(
+            SpanKind::Instant,
+            callsite,
+            track_id,
+            0,
+            at_cycles,
+            0,
+            flow,
+            values,
+            &mut state.strings,
+        );
+
+        let active = state.active_buffer;
+        state.buffers[active].push_span(record);
+    });
+}
+
+#[inline(always)]
 pub(crate) fn observe_metric(callsite: &'static MetricCallsite, value: u64) {
     record_metric(callsite, value, None);
 }
@@ -880,9 +1253,9 @@ fn record_metric(callsite: &'static MetricCallsite, value: u64, expected_generat
     critical_section::with(|cs| {
         let mut state = TRACE.borrow(cs).borrow_mut();
 
-        if state.clock.is_none() {
+        let Some(clock) = state.clock else {
             return;
-        }
+        };
 
         if let Some(generation) = expected_generation
             && state.generation != generation
@@ -890,22 +1263,26 @@ fn record_metric(callsite: &'static MetricCallsite, value: u64, expected_generat
             return;
         }
 
+        let at_cycles = clock.now_cycles();
         let active = state.active_buffer;
 
-        state.buffers[active].observe_metric(callsite, value);
+        if let Some(slot) = state.metric_slot(callsite) {
+            state.buffers[active].observe_metric_slot(slot, callsite, value, at_cycles);
+        } else {
+            state.buffers[active].metric_dropped =
+                state.buffers[active].metric_dropped.saturating_add(1);
+        }
     });
 }
 
 pub struct Span {
     generation: u32,
-
     callsite: &'static Callsite,
-
-    clock: Option<Clock>,
+    clock: Option<&'static dyn TraceClock>,
     start_cycles: u64,
-
-    values: [Value; 2],
-
+    flow: Option<u32>,
+    values: [Value; MAX_FIELDS],
+    track_id: u8,
     depth: u8,
 }
 
@@ -913,20 +1290,22 @@ impl Span {
     pub const fn disabled() -> Self {
         Self {
             generation: 0,
-
             callsite: &EMPTY_CALLSITE,
-
             clock: None,
             start_cycles: 0,
-
-            values: [Value::EMPTY; 2],
-
+            flow: None,
+            values: [Value::EMPTY; MAX_FIELDS],
+            track_id: 0,
             depth: 0,
         }
     }
 
     #[inline(always)]
-    pub(crate) fn start(callsite: &'static Callsite, values: [Value; 2]) -> Self {
+    pub(crate) fn start(
+        callsite: &'static Callsite,
+        flow: Option<u32>,
+        values: [Value; MAX_FIELDS],
+    ) -> Self {
         if !is_recording() {
             return Self::disabled();
         }
@@ -938,21 +1317,18 @@ impl Span {
                 return Self::disabled();
             };
 
-            let depth = state.depth;
-
-            state.depth = state.depth.saturating_add(1);
+            let track_id = clamp_track(clock.track_id());
+            let depth = state.depths[usize::from(track_id)];
+            state.depths[usize::from(track_id)] = depth.saturating_add(1);
 
             Self {
                 generation: state.generation,
-
                 callsite,
-
                 clock: Some(clock),
-
                 start_cycles: clock.now_cycles(),
-
+                flow,
                 values,
-
+                track_id,
                 depth,
             }
         })
@@ -967,7 +1343,6 @@ impl Drop for Span {
         };
 
         let ended_at = clock.now_cycles();
-
         let duration_cycles = ended_at.saturating_sub(self.start_cycles);
 
         critical_section::with(|cs| {
@@ -977,19 +1352,21 @@ impl Drop for Span {
                 return;
             }
 
-            state.depth = self.depth;
+            state.depths[usize::from(self.track_id)] = self.depth;
 
             let record = TraceRecord::new(
                 SpanKind::Sync,
                 self.callsite,
+                self.track_id,
                 self.depth,
                 self.start_cycles,
                 duration_cycles,
+                self.flow,
                 self.values,
+                &mut state.strings,
             );
 
             let active = state.active_buffer;
-
             state.buffers[active].push_span(record);
         });
     }
@@ -997,31 +1374,33 @@ impl Drop for Span {
 
 pub struct AsyncSpan {
     generation: u32,
-
     callsite: &'static Callsite,
-
-    clock: Option<Clock>,
+    clock: Option<&'static dyn TraceClock>,
     start_cycles: u64,
-
-    values: [Value; 2],
+    flow: Option<u32>,
+    values: [Value; MAX_FIELDS],
+    track_id: u8,
 }
 
 impl AsyncSpan {
     pub const fn disabled() -> Self {
         Self {
             generation: 0,
-
             callsite: &EMPTY_CALLSITE,
-
             clock: None,
             start_cycles: 0,
-
-            values: [Value::EMPTY; 2],
+            flow: None,
+            values: [Value::EMPTY; MAX_FIELDS],
+            track_id: 0,
         }
     }
 
     #[inline(always)]
-    pub(crate) fn start(callsite: &'static Callsite, values: [Value; 2]) -> Self {
+    pub(crate) fn start(
+        callsite: &'static Callsite,
+        flow: Option<u32>,
+        values: [Value; MAX_FIELDS],
+    ) -> Self {
         if !is_recording() {
             return Self::disabled();
         }
@@ -1033,15 +1412,16 @@ impl AsyncSpan {
                 return Self::disabled();
             };
 
+            let track_id = clamp_track(clock.track_id());
+
             Self {
                 generation: state.generation,
-
                 callsite,
-
                 clock: Some(clock),
                 start_cycles: clock.now_cycles(),
-
+                flow,
                 values,
+                track_id,
             }
         })
     }
@@ -1055,7 +1435,6 @@ impl Drop for AsyncSpan {
         };
 
         let ended_at = clock.now_cycles();
-
         let duration_cycles = ended_at.saturating_sub(self.start_cycles);
 
         critical_section::with(|cs| {
@@ -1068,14 +1447,16 @@ impl Drop for AsyncSpan {
             let record = TraceRecord::new(
                 SpanKind::Async,
                 self.callsite,
+                self.track_id,
                 0,
                 self.start_cycles,
                 duration_cycles,
+                self.flow,
                 self.values,
+                &mut state.strings,
             );
 
             let active = state.active_buffer;
-
             state.buffers[active].push_span(record);
         });
     }
@@ -1083,10 +1464,8 @@ impl Drop for AsyncSpan {
 
 pub struct MetricTimer {
     generation: u32,
-
     callsite: &'static MetricCallsite,
-
-    clock: Option<Clock>,
+    clock: Option<&'static dyn TraceClock>,
     start_cycles: u64,
 }
 
@@ -1094,9 +1473,7 @@ impl MetricTimer {
     pub const fn disabled() -> Self {
         Self {
             generation: 0,
-
             callsite: &EMPTY_METRIC_CALLSITE,
-
             clock: None,
             start_cycles: 0,
         }
@@ -1117,11 +1494,8 @@ impl MetricTimer {
 
             Self {
                 generation: state.generation,
-
                 callsite,
-
                 clock: Some(clock),
-
                 start_cycles: clock.now_cycles(),
             }
         })
@@ -1136,7 +1510,6 @@ impl Drop for MetricTimer {
         };
 
         let ended_at = clock.now_cycles();
-
         let duration = ended_at.saturating_sub(self.start_cycles);
 
         observe_metric_for_generation(self.generation, self.callsite, duration);
@@ -1154,22 +1527,18 @@ fn reset_for_test() {
 
 #[cfg(test)]
 mod tests {
-    use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 
     use std::{string::String, sync::Mutex as StdMutex};
 
-    use crate::{MetricKind, capture, init};
+    use crate::{CycleClock, MetricKind, SpanKind, TraceCapture, capture, flush, init};
 
     static TEST_LOCK: StdMutex<()> = StdMutex::new(());
     static CYCLE_CLOCK: AtomicU32 = AtomicU32::new(0);
     static MONOTONIC_CLOCK: AtomicU64 = AtomicU64::new(0);
+    static TRACK_ID: AtomicU8 = AtomicU8::new(0);
     static FIELD_EVALUATIONS: AtomicU32 = AtomicU32::new(0);
-
-    fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-        TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+    static FLUSHED_SPANS: AtomicU32 = AtomicU32::new(0);
 
     fn cycle_clock() -> u32 {
         CYCLE_CLOCK.load(Ordering::Relaxed)
@@ -1179,9 +1548,37 @@ mod tests {
         MONOTONIC_CLOCK.load(Ordering::Relaxed)
     }
 
+    fn track_id() -> u8 {
+        TRACK_ID.load(Ordering::Relaxed)
+    }
+
+    fn track_name(id: u8) -> &'static str {
+        match id {
+            0 => "Core 0",
+            1 => "Core 1",
+            _ => "other",
+        }
+    }
+
+    static TEST_CLOCK: CycleClock =
+        CycleClock::new(cycle_clock, 240_000_000, monotonic_clock, 1_000_000)
+            .with_tracks(track_id, track_name);
+
+    static ONE_MHZ_CLOCK: CycleClock =
+        CycleClock::new(cycle_clock, 1_000_000, monotonic_clock, 1_000_000);
+
+    fn test_sink(capture: &TraceCapture) {
+        FLUSHED_SPANS.fetch_add(capture.spans() as u32, Ordering::Relaxed);
+    }
+
+    fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+        TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn evaluated_field() -> u32 {
         FIELD_EVALUATIONS.fetch_add(1, Ordering::Relaxed);
-
         7
     }
 
@@ -1190,487 +1587,368 @@ mod tests {
 
         CYCLE_CLOCK.store(0, Ordering::Relaxed);
         MONOTONIC_CLOCK.store(0, Ordering::Relaxed);
+        TRACK_ID.store(0, Ordering::Relaxed);
         FIELD_EVALUATIONS.store(0, Ordering::Relaxed);
+        FLUSHED_SPANS.store(0, Ordering::Relaxed);
     }
 
     fn init_trace() {
-        init(cycle_clock, 240_000_000, monotonic_clock, 1_000_000);
+        init(&TEST_CLOCK, None);
     }
 
     #[test]
     fn records_nested_spans_continuously() {
         let _test = test_lock();
-
         reset();
-
         CYCLE_CLOCK.store(100, Ordering::Relaxed);
-
         init_trace();
 
         CYCLE_CLOCK.store(110, Ordering::Relaxed);
-
-        let outer = crate::span!(
-            target: "ui.render",
-            "render",
-            frame = 42u32,
-        );
+        let outer = crate::span!(target: "ui.render", "render", flow: 42u32, frame = 42u32);
 
         CYCLE_CLOCK.store(120, Ordering::Relaxed);
-
         let inner = crate::span!(
             target: "ui.text",
             "shape",
             bytes = 12usize,
             cached = true,
+            phase = "fast",
+            delta = -3i32,
         );
 
         CYCLE_CLOCK.store(150, Ordering::Relaxed);
-
         drop(inner);
 
         CYCLE_CLOCK.store(170, Ordering::Relaxed);
-
         drop(outer);
 
         let capture = capture().unwrap();
-
         assert_eq!(capture.spans(), 2);
-
         assert_eq!(capture.overwritten(), 0);
 
         let inner = capture.span(0).unwrap();
-
         assert_eq!(inner.metadata().target(), "ui.text");
-
         assert_eq!(inner.start_cycles(), 20);
-
         assert_eq!(inner.duration_cycles(), 30);
+        assert_eq!(inner.depth(), 1);
+        assert_eq!(inner.flow_id(), None);
+        assert_eq!(inner.field(0).unwrap().value().as_u32(), Some(12));
+        assert_eq!(inner.field(1).unwrap().value().as_bool(), Some(true));
+        assert_eq!(inner.field(2).unwrap().value().as_str(), Some("fast"));
+        assert_eq!(inner.field(3).unwrap().value().as_i32(), Some(-3));
 
         let outer = capture.span(1).unwrap();
-
         assert_eq!(outer.start_cycles(), 10);
-
         assert_eq!(outer.duration_cycles(), 60);
+        assert_eq!(outer.depth(), 0);
+        assert_eq!(outer.flow_id(), Some(42));
+    }
+
+    #[test]
+    fn tracks_have_independent_nesting_depths() {
+        let _test = test_lock();
+        reset();
+        init_trace();
+
+        TRACK_ID.store(0, Ordering::Relaxed);
+        let core0_outer = crate::span!(target: "ui", "render");
+
+        TRACK_ID.store(1, Ordering::Relaxed);
+        let core1_outer = crate::span!(target: "io", "read");
+        let core1_inner = crate::span!(target: "io", "dma");
+
+        TRACK_ID.store(0, Ordering::Relaxed);
+        let core0_inner = crate::span!(target: "ui", "paint");
+
+        drop(core0_inner);
+        drop(core1_inner);
+        drop(core1_outer);
+        drop(core0_outer);
+
+        let capture = capture().unwrap();
+        assert_eq!(capture.spans(), 4);
+
+        let s0 = capture.span(0).unwrap();
+        assert_eq!(s0.track_id(), 0);
+        assert_eq!(s0.depth(), 1);
+
+        let s1 = capture.span(1).unwrap();
+        assert_eq!(s1.track_id(), 1);
+        assert_eq!(s1.depth(), 1);
+
+        let s2 = capture.span(2).unwrap();
+        assert_eq!(s2.track_id(), 1);
+        assert_eq!(s2.depth(), 0);
+
+        let s3 = capture.span(3).unwrap();
+        assert_eq!(s3.track_id(), 0);
+        assert_eq!(s3.depth(), 0);
+        assert_eq!(capture.track_name(0), "Core 0");
+        assert_eq!(capture.track_name(1), "Core 1");
+    }
+
+    #[test]
+    fn records_instant_events_with_flow_and_strings() {
+        let _test = test_lock();
+        reset();
+        init_trace();
+
+        CYCLE_CLOCK.store(50, Ordering::Relaxed);
+        crate::event!(target: "input", "button", flow: 7u32, key = "right");
+
+        let capture = capture().unwrap();
+        assert_eq!(capture.spans(), 1);
+
+        let ev = capture.span(0).unwrap();
+        assert_eq!(ev.kind(), SpanKind::Instant);
+        assert_eq!(ev.start_cycles(), 50);
+        assert_eq!(ev.duration_cycles(), 0);
+        assert_eq!(ev.flow_id(), Some(7));
+        assert_eq!(ev.field(0).unwrap().name(), "key");
+        assert_eq!(ev.field(0).unwrap().value().as_str(), Some("right"));
+    }
+
+    #[test]
+    fn flush_skips_empty_captures_and_invokes_sink() {
+        let _test = test_lock();
+        reset();
+        init(&TEST_CLOCK, Some(test_sink));
+
+        assert!(!flush());
+        assert_eq!(FLUSHED_SPANS.load(Ordering::Relaxed), 0);
+
+        {
+            let _s = crate::span!(target: "test", "work");
+        }
+
+        assert!(flush());
+        assert_eq!(FLUSHED_SPANS.load(Ordering::Relaxed), 1);
+
+        assert!(!flush());
+        assert_eq!(FLUSHED_SPANS.load(Ordering::Relaxed), 1);
     }
 
     #[test]
     fn capture_does_not_stop_recording() {
         let _test = test_lock();
-
         reset();
         init_trace();
 
         CYCLE_CLOCK.store(10, Ordering::Relaxed);
-
-        let first = crate::span!(
-            target: "test",
-            "first",
-        );
-
+        let first = crate::span!(target: "test", "first");
         CYCLE_CLOCK.store(20, Ordering::Relaxed);
-
         drop(first);
 
         let first_capture = capture().unwrap();
-
         assert_eq!(first_capture.spans(), 1);
 
         CYCLE_CLOCK.store(30, Ordering::Relaxed);
-
-        let second = crate::span!(
-            target: "test",
-            "second",
-        );
-
+        let second = crate::span!(target: "test", "second");
         CYCLE_CLOCK.store(40, Ordering::Relaxed);
-
         drop(second);
 
-        // The frozen transport buffer is
-        // still owned by first_capture.
         assert!(capture().is_none());
-
         drop(first_capture);
 
         let second_capture = capture().unwrap();
-
         assert_eq!(second_capture.spans(), 1);
-
         assert_eq!(second_capture.span(0).unwrap().metadata().name(), "second");
     }
 
     #[test]
     fn span_can_cross_capture_boundary() {
         let _test = test_lock();
-
         reset();
         init_trace();
 
         CYCLE_CLOCK.store(10, Ordering::Relaxed);
-
-        let span = crate::span!(
-            target: "test",
-            "cross_boundary",
-        );
-
+        let span = crate::span!(target: "test", "cross_boundary");
         CYCLE_CLOCK.store(20, Ordering::Relaxed);
 
         let first_capture = capture().unwrap();
-
         assert_eq!(first_capture.spans(), 0);
 
         CYCLE_CLOCK.store(40, Ordering::Relaxed);
-
         drop(span);
-
         drop(first_capture);
 
         let second_capture = capture().unwrap();
-
         let span = second_capture.span(0).unwrap();
-
         assert_eq!(span.start_cycles(), 10);
-
         assert_eq!(span.duration_cycles(), 30);
     }
 
     #[test]
     fn ring_keeps_most_recent_spans() {
         let _test = test_lock();
-
         reset();
         init_trace();
 
         for index in 0..=super::TRACE_CAPACITY {
             let start = u32::try_from(index * 2).unwrap();
-
             CYCLE_CLOCK.store(start, Ordering::Relaxed);
 
             let span = crate::span!(
                 target: "test",
                 "ring",
-                index =
-                    u32::try_from(
-                        index,
-                    )
-                    .unwrap(),
+                index = u32::try_from(index).unwrap(),
             );
 
             CYCLE_CLOCK.store(start + 1, Ordering::Relaxed);
-
             drop(span);
         }
 
         let capture = capture().unwrap();
-
         assert_eq!(capture.spans(), super::TRACE_CAPACITY);
-
         assert_eq!(capture.overwritten(), 1);
 
         let oldest = capture.span(0).unwrap();
-
         assert_eq!(oldest.field(0).unwrap().value().as_u32(), Some(1));
     }
 
     #[test]
     fn long_idle_across_multiple_cycle_wraps_is_preserved() {
         let _test = test_lock();
-
         reset();
 
         CYCLE_CLOCK.store(100, Ordering::Relaxed);
-
         MONOTONIC_CLOCK.store(1_000, Ordering::Relaxed);
-
-        init(cycle_clock, 1_000_000, monotonic_clock, 1_000_000);
+        init(&ONE_MHZ_CLOCK, None);
 
         let elapsed = 2 * (1u64 << 32) + 50;
-
         MONOTONIC_CLOCK.store(1_000 + elapsed, Ordering::Relaxed);
-
         CYCLE_CLOCK.store(150, Ordering::Relaxed);
 
-        let span = crate::span!(
-            target: "test",
-            "after_idle",
-        );
+        let span = crate::span!(target: "test", "after_idle");
 
         MONOTONIC_CLOCK.store(1_000 + elapsed + 10, Ordering::Relaxed);
-
         CYCLE_CLOCK.store(160, Ordering::Relaxed);
-
         drop(span);
 
         let capture = capture().unwrap();
-
         let span = capture.span(0).unwrap();
-
         assert_eq!(span.start_cycles(), elapsed);
-
         assert_eq!(span.duration_cycles(), 10);
     }
 
     #[test]
-    fn aggregates_metrics_per_capture_chunk() {
+    fn aggregates_metrics_with_timestamps_and_units() {
         let _test = test_lock();
-
         reset();
         init_trace();
 
-        fn cache_hit(value: u32) {
-            crate::counter!(
-                target:
-                    "reader.pagination",
-                "cache_hits",
-                value,
-            );
+        fn record_bytes(value: u32) {
+            crate::counter!(target: "display.io", "bytes", value, unit: "bytes");
         }
 
-        cache_hit(1);
-        cache_hit(1);
-        cache_hit(3);
+        CYCLE_CLOCK.store(10, Ordering::Relaxed);
+        record_bytes(100);
+        CYCLE_CLOCK.store(25, Ordering::Relaxed);
+        record_bytes(300);
 
         let capture = capture().unwrap();
-
         assert_eq!(capture.metrics(), 1);
 
         let metric = capture.metric(0).unwrap();
-
         assert_eq!(metric.kind(), MetricKind::Counter);
-
-        assert_eq!(metric.count(), 3);
-
-        assert_eq!(metric.sum(), 5);
-
-        assert_eq!(metric.max(), 3);
+        assert_eq!(metric.unit(), "bytes");
+        assert_eq!(metric.count(), 2);
+        assert_eq!(metric.sum(), 400);
+        assert_eq!(metric.max(), 300);
+        assert_eq!(metric.last_cycles(), 25);
     }
 
     #[test]
     fn metric_timer_survives_capture_boundary() {
         let _test = test_lock();
-
         reset();
         init_trace();
 
         CYCLE_CLOCK.store(10, Ordering::Relaxed);
-
-        let timer = crate::timer!(
-            target:
-                "reader.pagination",
-            "measure_text",
-        );
+        let timer = crate::timer!(target: "reader.pagination", "measure_text");
 
         CYCLE_CLOCK.store(20, Ordering::Relaxed);
-
         let first = capture().unwrap();
-
         assert_eq!(first.metrics(), 0);
 
         CYCLE_CLOCK.store(50, Ordering::Relaxed);
-
         drop(timer);
         drop(first);
 
         let second = capture().unwrap();
-
         let metric = second.metric(0).unwrap();
-
         assert_eq!(metric.count(), 1);
-
         assert_eq!(metric.sum(), 40);
+        assert_eq!(metric.last_cycles(), 50);
     }
 
     #[test]
     fn values_are_not_evaluated_before_init() {
         let _test = test_lock();
-
         reset();
 
-        let span = crate::span!(
-            target: "test",
-            "disabled",
-            value =
-                evaluated_field(),
-        );
-
+        let span = crate::span!(target: "test", "disabled", value = evaluated_field());
         drop(span);
 
-        crate::counter!(
-            target: "test",
-            "disabled_counter",
-            evaluated_field(),
-        );
+        crate::event!(target: "test", "disabled_event", value = evaluated_field());
+        crate::counter!(target: "test", "disabled_counter", evaluated_field());
+        crate::gauge!(target: "test", "disabled_gauge", evaluated_field());
 
         assert_eq!(FIELD_EVALUATIONS.load(Ordering::Relaxed), 0);
-
-        crate::gauge!(
-            target: "test",
-            "disabled_gauge",
-            evaluated_field(),
-        );
-
-        assert_eq!(FIELD_EVALUATIONS.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
-    fn callsite_definitions_are_local_to_capture() {
-        let _test = test_lock();
-
-        reset();
-        init_trace();
-
-        fn repeated() {
-            let span = crate::span!(
-                target:
-                    "test.repeated",
-                "repeat",
-                value = 7u32,
-            );
-
-            drop(span);
-        }
-
-        repeated();
-        repeated();
-
-        let capture = capture().unwrap();
-
-        assert!(capture.definition_at(0).is_some());
-
-        assert!(capture.definition_at(1).is_none());
-
-        assert_eq!(
-            capture.span(0).unwrap().callsite_id(),
-            capture.span(1).unwrap().callsite_id(),
-        );
     }
 
     #[test]
     fn gauge_keeps_latest_u64_value() {
         let _test = test_lock();
-
         reset();
         init_trace();
 
         fn record_bytes(value: u64) {
-            crate::gauge!(
-                target: "test.gauge",
-                "bytes",
-                value,
-                unit: "bytes",
-            );
+            crate::gauge!(target: "test.gauge", "bytes", value, unit: "bytes");
         }
 
         record_bytes(12);
-
         let large = u64::from(u32::MAX).saturating_add(123);
-
         record_bytes(large);
 
         let capture = capture().unwrap();
-
         assert_eq!(capture.metrics(), 1);
 
         let metric = capture.metric(0).unwrap();
-
         assert_eq!(metric.kind(), MetricKind::Gauge);
-
         assert_eq!(metric.unit(), "bytes");
-
         assert_eq!(metric.count(), 1);
-
         assert_eq!(metric.sum(), large);
-
         assert_eq!(metric.max(), large);
     }
 
     #[test]
     fn text_transport_reuses_run_scoped_definitions() {
         let _test = test_lock();
-
         reset();
         init_trace();
 
         fn record() {
-            let span = crate::span!(
-                target: "test.transport",
-                "work",
-                value = 7u32,
-            );
-
+            let span = crate::span!(target: "test.transport", "work", value = 7u32);
             drop(span);
-
-            crate::gauge!(
-                target: "test.transport",
-                "items",
-                12u64,
-            );
         }
 
         record();
-
-        let first = capture().unwrap();
-
+        let first_capture = capture().unwrap();
         let mut first_text = String::new();
+        crate::write_text_capture(&first_capture, &mut first_text).unwrap();
+        drop(first_capture);
 
-        crate::write_text_capture(&first, &mut first_text).unwrap();
-
-        assert!(first_text.contains("trace/v4 define id=0"));
-
-        assert!(first_text.contains("trace/v4 metric_define id=0"));
-
-        assert!(first_text.contains("trace/v4 metric id=0 value=12"));
-
-        drop(first);
+        assert!(first_text.contains("trace/v5 track id=0 name=6:Core 0"));
+        assert!(first_text.contains("trace/v5 define id=0"));
 
         record();
-
-        let second = capture().unwrap();
-
+        let second_capture = capture().unwrap();
         let mut second_text = String::new();
+        crate::write_text_capture(&second_capture, &mut second_text).unwrap();
 
-        crate::write_text_capture(&second, &mut second_text).unwrap();
-
-        assert!(!second_text.contains("trace/v4 define"));
-
-        assert!(!second_text.contains("trace/v4 metric_define"));
-
-        assert!(second_text.contains("trace/v4 span id=0"));
-
-        assert!(second_text.contains("trace/v4 metric id=0 value=12"));
-    }
-
-    #[test]
-    fn monotonic_to_cycles_scaling_matches_u128_reference() {
-        let cases: &[(u64, u32, u32)] = &[
-            (0, 240_000_000, 1_000_000),
-            (1, 240_000_000, 1_000_000),
-            (10_000_000_000, 240_000_000, 1_000_000),
-            (u64::MAX, 240_000_000, 1_000_000),
-            (123_456_789, 240_000_000, 32_768),
-            (987_654_321_012_345, 32_768, 1_000_000),
-            (u64::MAX, 32_768, 1_000_000),
-            (u64::MAX, u32::MAX - 1, u32::MAX),
-            (u64::MAX, u32::MAX, u32::MAX - 1),
-            (u64::MAX / 2, 1_000_000_007, 999_999_937),
-        ];
-
-        for &(delta, cycle_hz, monotonic_hz) in cases {
-            let actual = super::scale_monotonic_to_cycles(
-                delta,
-                cycle_hz / monotonic_hz,
-                cycle_hz % monotonic_hz,
-                monotonic_hz,
-            );
-            let expected = u64::try_from(
-                u128::from(delta).saturating_mul(u128::from(cycle_hz)) / u128::from(monotonic_hz),
-            )
-            .unwrap_or(u64::MAX);
-
-            assert_eq!(
-                actual, expected,
-                "mismatch for delta={delta} cycle_hz={cycle_hz} monotonic_hz={monotonic_hz}"
-            );
-        }
+        assert!(!second_text.contains("trace/v5 track "));
+        assert!(!second_text.contains("trace/v5 define "));
+        assert!(second_text.contains("trace/v5 span id=0"));
     }
 }

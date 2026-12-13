@@ -8,8 +8,10 @@ use critical_section::Mutex;
 
 use crate::{
     CapturedMetric, CapturedSpan, METRIC_CAPACITY, Metadata, MetricKind, TRACE_CAPACITY,
-    TraceCapture, ValueKind,
+    TraceCapture, Value,
 };
+
+const METRIC_WORDS: usize = METRIC_CAPACITY / 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextEncodeError {
@@ -45,7 +47,6 @@ impl<const N: usize> DefinitionTable<N> {
 
             if ptr::eq(existing, metadata) {
                 let id = u16::try_from(index).map_err(|_| TextEncodeError::DefinitionCapacity)?;
-
                 return Ok((id, false));
             }
         }
@@ -55,25 +56,44 @@ impl<const N: usize> DefinitionTable<N> {
         }
 
         let id = u16::try_from(self.len).map_err(|_| TextEncodeError::DefinitionCapacity)?;
-
         self.entries[self.len] = Some(metadata);
         self.len += 1;
-
         Ok((id, true))
     }
 }
 
 struct TextDefinitions {
+    tracks_emitted: u8,
     spans: DefinitionTable<TRACE_CAPACITY>,
-    metrics: DefinitionTable<METRIC_CAPACITY>,
+    metrics_emitted: [u64; METRIC_WORDS],
 }
 
 impl TextDefinitions {
     const fn new() -> Self {
         Self {
+            tracks_emitted: 0,
             spans: DefinitionTable::new(),
-            metrics: DefinitionTable::new(),
+            metrics_emitted: [0; METRIC_WORDS],
         }
+    }
+
+    fn mark_track(&mut self, track_id: u8) -> bool {
+        let bit = 1u8 << (track_id & 7);
+        let newly_defined = (self.tracks_emitted & bit) == 0;
+        self.tracks_emitted |= bit;
+        newly_defined
+    }
+
+    fn mark_metric(&mut self, metric_id: u16) -> Result<bool, TextEncodeError> {
+        let index = usize::from(metric_id);
+        let word = index / 64;
+        if word >= METRIC_WORDS {
+            return Err(TextEncodeError::DefinitionCapacity);
+        }
+        let mask = 1u64 << (index % 64);
+        let newly_defined = (self.metrics_emitted[word] & mask) == 0;
+        self.metrics_emitted[word] |= mask;
+        Ok(newly_defined)
     }
 }
 
@@ -86,12 +106,16 @@ pub(crate) fn reset_definitions() {
     });
 }
 
+fn mark_track_defined(track_id: u8) -> bool {
+    critical_section::with(|cs| DEFINITIONS.borrow(cs).borrow_mut().mark_track(track_id))
+}
+
 fn span_definition_id(metadata: &'static Metadata) -> Result<(u16, bool), TextEncodeError> {
     critical_section::with(|cs| DEFINITIONS.borrow(cs).borrow_mut().spans.id_for(metadata))
 }
 
-fn metric_definition_id(metadata: &'static Metadata) -> Result<(u16, bool), TextEncodeError> {
-    critical_section::with(|cs| DEFINITIONS.borrow(cs).borrow_mut().metrics.id_for(metadata))
+fn mark_metric_defined(metric_id: u16) -> Result<bool, TextEncodeError> {
+    critical_section::with(|cs| DEFINITIONS.borrow(cs).borrow_mut().mark_metric(metric_id))
 }
 
 pub fn write_text_capture<W>(capture: &TraceCapture, writer: &mut W) -> Result<(), TextEncodeError>
@@ -100,7 +124,7 @@ where
 {
     writeln!(
         writer,
-        "trace/v4 capture id={} hz={} at={} spans={} overwritten={} metrics={} metric_dropped={}",
+        "trace/v5 capture id={} hz={} at={} spans={} overwritten={} metrics={} metric_dropped={}",
         capture.id(),
         capture.clock_hz(),
         capture.captured_at_cycles(),
@@ -113,8 +137,11 @@ where
     for index in 0..capture.spans() {
         let span = capture.span(index).ok_or(TextEncodeError::StaleCapture)?;
 
-        let metadata = span.metadata();
+        if mark_track_defined(span.track_id()) {
+            write_track_definition(writer, span.track_id(), capture.track_name(span.track_id()))?;
+        }
 
+        let metadata = span.metadata();
         let (id, newly_defined) = span_definition_id(metadata)?;
 
         if newly_defined {
@@ -126,40 +153,43 @@ where
 
     for index in 0..capture.metrics() {
         let metric = capture.metric(index).ok_or(TextEncodeError::StaleCapture)?;
+        let id = metric.id().get();
 
-        let metadata = metric.metadata();
-
-        let (id, newly_defined) = metric_definition_id(metadata)?;
-
-        if newly_defined {
+        if mark_metric_defined(id)? {
             write_metric_definition(writer, id, metric)?;
         }
 
         write_metric(writer, id, metric)?;
     }
 
-    writeln!(writer, "trace/v4 end id={}", capture.id())?;
+    writeln!(writer, "trace/v5 end id={}", capture.id())?;
 
     Ok(())
+}
+
+fn write_track_definition<W>(writer: &mut W, track_id: u8, name: &str) -> fmt::Result
+where
+    W: Write,
+{
+    write!(writer, "trace/v5 track id={} name=", track_id)?;
+    write_component(writer, name)?;
+    writeln!(writer)
 }
 
 fn write_definition<W>(writer: &mut W, id: u16, metadata: &'static Metadata) -> fmt::Result
 where
     W: Write,
 {
-    write!(writer, "trace/v4 define id={} target=", id)?;
-
+    write!(writer, "trace/v5 define id={} target=", id)?;
     write_component(writer, metadata.target())?;
 
     write!(writer, " name=")?;
-
     write_component(writer, metadata.name())?;
 
     write!(writer, " fields={}", metadata.fields().len())?;
 
     for field in metadata.fields() {
         write!(writer, " ")?;
-
         write_component(writer, field.name())?;
     }
 
@@ -174,33 +204,34 @@ where
 
     write!(
         writer,
-        "trace/v4 span id={} kind={} depth={} start={} cycles={} values={}",
+        "trace/v5 span id={} kind={} track={} depth={} start={} cycles={}",
         id,
         span.kind().as_str(),
+        span.track_id(),
         span.depth(),
         span.start_cycles(),
         span.duration_cycles(),
-        field_count,
     )?;
+
+    match span.flow_id() {
+        Some(flow) => write!(writer, " flow={}", flow)?,
+        None => write!(writer, " flow=-")?,
+    }
+
+    write!(writer, " values={}", field_count)?;
 
     for index in 0..field_count {
         let field = span
             .field(index)
             .expect("trace field metadata and values must agree");
 
-        let value = field.value();
-
-        match value.kind() {
-            ValueKind::Unsigned => {
-                write!(writer, " u:{}", value.raw())?;
-            }
-
-            ValueKind::Signed => {
-                write!(writer, " i:{}", value.raw() as i32)?;
-            }
-
-            ValueKind::Bool => {
-                write!(writer, " b:{}", u8::from(value.raw() != 0))?;
+        match field.value() {
+            Value::Unsigned(value) => write!(writer, " u:{}", value)?,
+            Value::Signed(value) => write!(writer, " i:{}", value)?,
+            Value::Bool(value) => write!(writer, " b:{}", u8::from(value))?,
+            Value::Str(value) => {
+                write!(writer, " s:")?;
+                write_component(writer, value)?;
             }
         }
     }
@@ -214,16 +245,13 @@ where
 {
     let metadata = metric.metadata();
 
-    write!(writer, "trace/v4 metric_define id={} target=", id)?;
-
+    write!(writer, "trace/v5 metric_define id={} target=", id)?;
     write_component(writer, metadata.target())?;
 
     write!(writer, " name=")?;
-
     write_component(writer, metadata.name())?;
 
     write!(writer, " kind={} unit=", metric.kind().as_str())?;
-
     write_component(writer, metric.unit())?;
 
     writeln!(writer)
@@ -235,14 +263,21 @@ where
 {
     match metric.kind() {
         MetricKind::Gauge => {
-            writeln!(writer, "trace/v4 metric id={} value={}", id, metric.sum())
+            writeln!(
+                writer,
+                "trace/v5 metric id={} at={} value={}",
+                id,
+                metric.last_cycles(),
+                metric.sum(),
+            )
         }
 
         MetricKind::Counter | MetricKind::Distribution => {
             writeln!(
                 writer,
-                "trace/v4 metric id={} count={} sum={} max={}",
+                "trace/v5 metric id={} at={} count={} sum={} max={}",
                 id,
+                metric.last_cycles(),
                 metric.count(),
                 metric.sum(),
                 metric.max(),

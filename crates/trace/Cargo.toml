@@ -5,13 +5,15 @@ edition = "2024"
 
 [features]
 default = []
-recording = []
+recording = ["dep:critical-section"]
+sink-defmt = ["recording", "dep:defmt"]
 
 [dependencies]
+defmt = { workspace = true, optional = true }
 inkpaper-trace-macros = { path = "../trace-macros" }
 
 [target.'cfg(target_os = "none")'.dependencies]
-critical-section = { workspace = true }
+critical-section = { workspace = true, optional = true }
 
 [target.'cfg(not(target_os = "none"))'.dependencies]
-critical-section = { workspace = true, features = ["std"] }
+critical-section = { workspace = true, optional = true, features = ["std"] }

@@ -30,7 +30,7 @@ mod metrics;
 /// let _ = present();
 /// ```
 ///
-/// Instrumentation supports at most two explicit fields.
+/// Instrumentation supports at most four explicit fields.
 ///
 /// ```compile_fail
 /// #[inkpaper_trace::instrument(
@@ -38,6 +38,8 @@ mod metrics;
 ///         first = 1u32,
 ///         second = 2u32,
 ///         third = 3u32,
+///         fourth = 4u32,
+///         fifth = 5u32,
 ///     ),
 /// )]
 /// fn work() {}

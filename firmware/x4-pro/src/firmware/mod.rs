@@ -108,12 +108,15 @@ async fn main(spawner: Spawner) -> ! {
     let peripherals = esp_hal::init(config);
 
     #[cfg(feature = "trace")]
-    inkpaper_trace::init(
-        esp_hal::xtensa_lx::timer::get_cycle_count,
-        perf::CLOCK_HZ,
-        perf::trace_monotonic_ticks,
-        perf::TRACE_MONOTONIC_HZ,
-    );
+    {
+        static TRACE_CLOCK: inkpaper_trace::CycleClock = inkpaper_trace::CycleClock::new(
+            esp_hal::xtensa_lx::timer::get_cycle_count,
+            perf::CLOCK_HZ,
+            perf::trace_monotonic_ticks,
+            perf::TRACE_MONOTONIC_HZ,
+        );
+        inkpaper_trace::init(&TRACE_CLOCK, None);
+    }
 
     esp_alloc::psram_allocator!(peripherals.PSRAM, esp_hal::psram);
     // the WiFi driver allocates from internal RAM only. Registered after PSRAM,
