@@ -6,6 +6,7 @@ edition = "2024"
 [features]
 default = []
 trace = ["dep:critical-section", "inkpaper-trace/recording", "inkpaper-ui/metrics"]
+control = ["dep:embedded-io-async"]
 # logs what a new glyph costs, phase by phase, once at boot
 glyph-profile = ["dep:skrifa"]
 
@@ -44,6 +45,7 @@ embassy-net = { version = "0.9.1", features = ["defmt", "dhcpv4", "dns", "medium
 embassy-sync = { version = "0.8.0", features = ["defmt"] }
 embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime-ms"] }
 embassy-usb = { version = "0.6.0", default-features = false }
+embedded-io-async = { version = "0.7.0", optional = true }
 esp-alloc = { workspace = true, features = ["esp32s3", "global-allocator"] }
 esp-backtrace = { workspace = true, features = ["esp32s3", "panic-handler", "defmt"] }
 esp-bootloader-esp-idf = { workspace = true, features = ["esp32s3", "defmt"] }

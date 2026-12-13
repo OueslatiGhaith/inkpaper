@@ -1,0 +1,64 @@
+name = "settings_roundtrip"
+description = "Navigate Home -> Settings -> Text Settings -> Home while capturing screenshots and Perfetto markers"
+
+[[step]]
+action = "wait_idle"
+
+[[step]]
+action = "screenshot"
+name = "01_home.png"
+
+[[step]]
+action = "ui_tree"
+save = "01_home_tree.json"
+
+[[step]]
+action = "trace_mark"
+label = "open_settings"
+
+[[step]]
+action = "tap_text"
+text = "Settings"
+wait_idle = true
+
+[[step]]
+action = "assert_screen"
+screen = "settings"
+
+[[step]]
+action = "screenshot"
+name = "02_settings.png"
+
+[[step]]
+action = "trace_mark"
+label = "open_text_settings"
+
+[[step]]
+action = "tap_id"
+id = "settings-text:0"
+wait_idle = true
+
+[[step]]
+action = "assert_screen"
+screen = "text_settings"
+
+[[step]]
+action = "screenshot"
+name = "03_text_settings.png"
+
+[[step]]
+action = "trace_mark"
+label = "return_home"
+
+[[step]]
+action = "button"
+button = "home"
+wait_idle = true
+
+[[step]]
+action = "assert_screen"
+screen = "home"
+
+[[step]]
+action = "screenshot"
+name = "04_home_end.png"

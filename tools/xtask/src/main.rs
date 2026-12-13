@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+mod bench;
+mod device;
 mod fixtures;
 mod text_quality;
 mod trace;
@@ -49,6 +51,12 @@ enum Command {
         #[arg(long)]
         open: bool,
     },
+
+    /// control a connected X4 Pro over USB-Serial-JTAG CDC
+    Device(device::DeviceArgs),
+
+    /// run a reproducible TOML scenario against X4 Pro with Perfetto trace capture
+    Bench(bench::BenchArgs),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -67,6 +75,8 @@ fn main() -> anyhow::Result<()> {
             output,
             open,
         } => trace::run(&input, output.as_deref(), open)?,
+        Command::Device(args) => device::run(args)?,
+        Command::Bench(args) => bench::run(args)?,
     }
 
     Ok(())

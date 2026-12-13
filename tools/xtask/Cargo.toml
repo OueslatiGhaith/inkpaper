@@ -15,4 +15,8 @@ inkpaper-ui-eink = { path = "../../crates/ui-eink" }
 # the dictionary fixtures' dictzip chunks
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 png = "0.18.1"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+serialport = { version = "4.8.1", default-features = false }
+toml = "1.1.6"
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }

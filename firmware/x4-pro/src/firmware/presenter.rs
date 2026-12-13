@@ -120,6 +120,11 @@ impl Default for Presenter {
 }
 
 impl Presenter {
+    #[cfg(feature = "control")]
+    pub const fn last_frame_id(&self) -> u32 {
+        self.next_frame_id.wrapping_sub(1)
+    }
+
     pub fn request_full_refresh(&mut self) {
         self.full_refresh_requested = true;
     }

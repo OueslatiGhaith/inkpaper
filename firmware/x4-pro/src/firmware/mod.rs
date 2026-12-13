@@ -57,6 +57,8 @@ use crate::firmware::{
 mod auto_sleep;
 mod battery;
 mod buttons;
+#[cfg(feature = "control")]
+mod control;
 mod display;
 mod framebuffer;
 mod frontlight;
@@ -114,7 +116,7 @@ async fn main(spawner: Spawner) -> ! {
                     name: "defmt"
                 }
                 1: {
-                    size: 4096,
+                    size: 12288,
                     mode: rtt_target::ChannelMode::NoBlockSkip,
                     name: "trace"
                 }
@@ -173,6 +175,8 @@ async fn main(spawner: Spawner) -> ! {
     let usb_fs = peripherals.USB_FS;
     let usb_dp = peripherals.GPIO20;
     let usb_dm = peripherals.GPIO19;
+    #[cfg(feature = "control")]
+    let usb_device = peripherals.USB_DEVICE;
     let i2c0 = peripherals.I2C0;
     let i2c_sda = peripherals.GPIO39;
     let i2c_scl = peripherals.GPIO38;
@@ -211,6 +215,8 @@ async fn main(spawner: Spawner) -> ! {
                 );
                 core1_spawner
                     .spawn(battery_task(i2c_bus::device(shared_i2c), charge_stat).unwrap());
+                #[cfg(feature = "control")]
+                core1_spawner.spawn(control::control_task(usb_device).unwrap());
             });
         },
     );
@@ -435,6 +441,12 @@ async fn main(spawner: Spawner) -> ! {
             }
             Wake::Wifi(event) => apply_wifi_event(runtime, app, event),
             Wake::DeferredWork => {}
+            #[cfg(feature = "control")]
+            Wake::Control(request) => {
+                auto_sleep.reset();
+                control::handle_request(request, runtime, app, &presenter, frame);
+                continue;
+            }
         }
 
         if action == InputAction::Sleep {
@@ -523,6 +535,8 @@ enum Wake {
     AutoSleep,
     Wifi(WifiEvent),
     DeferredWork,
+    #[cfg(feature = "control")]
+    Control(control::ControlRequest),
 }
 
 /// Waits for the next thing the main loop handles.
@@ -556,7 +570,20 @@ async fn next_wake(
         }),
     ];
 
-    select_array(wakes).await.0
+    #[cfg(not(feature = "control"))]
+    {
+        select_array(wakes).await.0
+    }
+
+    #[cfg(feature = "control")]
+    {
+        // Normal hardware/app wakes are polled first so queued inputs and deferred
+        // work finish before any control inspection (`wait-idle`, `screenshot`, etc.).
+        match select(select_array(wakes), control::next_request()).await {
+            Either::First((wake, _)) => wake,
+            Either::Second(request) => Wake::Control(request),
+        }
+    }
 }
 
 /// Ready at once when the app service put work off until a frame showed it,

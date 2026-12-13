@@ -10,12 +10,12 @@ use crate::{
     metadata::{MetricCallsite, MetricKind},
 };
 
-pub const TRACE_CAPACITY: usize = 512;
-pub const METRIC_CAPACITY: usize = 128;
+pub const TRACE_CAPACITY: usize = 256;
+pub const METRIC_CAPACITY: usize = 64;
 pub const MAX_TRACKS: usize = 8;
 
 const METRIC_WORDS: usize = METRIC_CAPACITY / 64;
-const STR_TABLE_CAPACITY: usize = 128;
+const STR_TABLE_CAPACITY: usize = 64;
 
 const CYCLE_WRAP: u64 = 1u64 << 32;
 

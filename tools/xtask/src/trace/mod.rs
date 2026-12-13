@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
-    net::{TcpListener, TcpStream},
+    net::{Shutdown, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -10,6 +10,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 
 const PERFETTO_UI_ORIGIN: &str = "https://ui.perfetto.dev";
+// Perfetto UI's CSP only allows local fetches on port 9001 (shared with trace_processor --httpd).
+const PERFETTO_HTTP_PORT: u16 = 9001;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn run(input: &Path, output: Option<&Path>, open: bool) -> Result<()> {
@@ -67,7 +69,7 @@ fn default_output_path(input: &Path) -> PathBuf {
     input.with_file_name(format!("{stem}.pftrace"))
 }
 
-fn open_in_perfetto_ui(trace_path: &Path) -> Result<()> {
+pub fn open_in_perfetto_ui(trace_path: &Path) -> Result<()> {
     let bytes = fs::read(trace_path)
         .with_context(|| format!("failed to read {}", trace_path.display()))?;
 
@@ -77,19 +79,19 @@ fn open_in_perfetto_ui(trace_path: &Path) -> Result<()> {
         .unwrap_or("trace.pftrace")
         .to_owned();
 
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .context("failed to bind local HTTP server for Perfetto UI")?;
-    let port = listener
-        .local_addr()
-        .context("failed to read local HTTP server port")?
-        .port();
+    let bind_addr = format!("127.0.0.1:{PERFETTO_HTTP_PORT}");
+    let listener = TcpListener::bind(&bind_addr).with_context(|| {
+        format!(
+            "failed to bind {bind_addr} for Perfetto UI (port {PERFETTO_HTTP_PORT} is required by Perfetto's CSP; stop any other process using it)"
+        )
+    })?;
 
     listener
         .set_nonblocking(true)
         .context("failed to configure Perfetto HTTP server")?;
 
-    let trace_url = format!("http://127.0.0.1:{port}/{file_name}");
-    let ui_url = format!("{PERFETTO_UI_ORIGIN}/#!/?url={trace_url}");
+    let trace_url = format!("http://127.0.0.1:{PERFETTO_HTTP_PORT}/{file_name}");
+    let ui_url = format!("{PERFETTO_UI_ORIGIN}/#!/?url={trace_url}&referrer=open_trace_in_ui");
 
     println!("opening {ui_url}");
     if let Err(err) = launch_browser(&ui_url) {
@@ -139,7 +141,8 @@ fn handle_request(mut stream: TcpStream, expected_path: &str, bytes: &[u8]) -> R
 
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or("");
-    let path = parts.next().unwrap_or("");
+    let raw_path = parts.next().unwrap_or("");
+    let path = raw_path.split('?').next().unwrap_or("");
 
     let cors = format!(
         "Access-Control-Allow-Origin: {PERFETTO_UI_ORIGIN}\r\n\
@@ -174,6 +177,8 @@ fn handle_request(mut stream: TcpStream, expected_path: &str, bytes: &[u8]) -> R
     if method == "GET" {
         stream.write_all(bytes)?;
         stream.flush()?;
+        let _ = stream.shutdown(Shutdown::Write);
+        std::thread::sleep(Duration::from_millis(100));
         return Ok(true);
     }
 
