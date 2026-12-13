@@ -28,6 +28,10 @@ ui-features:
 sim:
     cargo run -p {{simulator_package}}
 
+sim-trace output="target/perf/sim.pftrace":
+    cargo run -p {{simulator_package}} -- --trace "{{output}}"
+    cargo xtask trace "{{output}}" --open
+
 x4-run:
     cargo +inkpaper-esp run -p {{firmware_package}} --target {{x4_pro_target}} --profile firmware
 
