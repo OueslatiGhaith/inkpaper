@@ -27,9 +27,11 @@ use crate::{GlyphCacheMetrics, PerformanceMetrics, TextPaintMetrics};
 mod api;
 mod cx;
 mod dependencies;
+mod inspect;
 mod root;
 
 pub use api::{RenderRuntimeApi, ResourceRuntimeApi, RuntimeApi};
+pub use inspect::{InspectedNode, InspectedNodeKind};
 pub(crate) use cx::RuntimeCx;
 pub(crate) use dependencies::{Dependencies, Source};
 

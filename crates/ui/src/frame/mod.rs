@@ -139,6 +139,10 @@ pub(crate) struct BindingRun {
 impl BindingRun {
     const EMPTY: Self = Self { start: 0, len: 0 };
 
+    pub(crate) const fn len(self) -> usize {
+        self.len as usize
+    }
+
     fn range(self) -> core::ops::Range<usize> {
         let start = usize::from(self.start);
 

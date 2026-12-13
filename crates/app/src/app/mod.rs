@@ -76,6 +76,22 @@ trait ScreenRoute: ScreenLifecycle + ScreenInput + ScreenView {}
 impl<T: ScreenLifecycle + ScreenInput + ScreenView> ScreenRoute for T {}
 
 impl Screen {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::BrowseFiles => "browse_files",
+            Self::Reader => "reader",
+            Self::RecentBooks => "recent_books",
+            Self::FileTransfer => "file_transfer",
+            Self::Settings => "settings",
+            Self::ClockSettings => "clock_settings",
+            Self::WifiNetworks => "wifi_networks",
+            Self::WifiPassword => "wifi_password",
+            Self::TableOfContents => "table_of_contents",
+            Self::TextSettings => "text_settings",
+        }
+    }
+
     fn route(self) -> &'static dyn ScreenRoute {
         match self {
             Self::Home => &HomeRoute,
@@ -199,14 +215,22 @@ impl InkPaperApp {
         crate::typography::register(runtime)
     }
 
-    #[cfg(test)]
-    pub(crate) fn open_clock_settings(&mut self, cx: &mut Context<'_, Self>) {
-        self.open_screen(Screen::ClockSettings, cx);
+    /// Stable identifier of the currently displayed screen (or `"sleep"` while suspended).
+    pub fn screen_name(&self) -> &'static str {
+        if self.sleeping {
+            "sleep"
+        } else {
+            self.screen().name()
+        }
+    }
+
+    pub const fn is_control_center_open(&self) -> bool {
+        self.control_center.is_open()
     }
 
     #[cfg(test)]
-    pub(crate) const fn is_control_center_open(&self) -> bool {
-        self.control_center.is_open()
+    pub(crate) fn open_clock_settings(&mut self, cx: &mut Context<'_, Self>) {
+        self.open_screen(Screen::ClockSettings, cx);
     }
 
     #[cfg(test)]
