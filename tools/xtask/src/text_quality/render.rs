@@ -472,7 +472,7 @@ fn paint_page(
     font: &'static dyn FontFace,
 ) -> Result<Vec<bool>> {
     let mut runtime =
-        Runtime::<HeapStorage, RuntimeResources<'_, 1, 256, { 256 * 1024 }, 0>>::default();
+        Runtime::<RuntimeResources<'_, 1, 256, { 256 * 1024 }, 0>>::new(Pool::global());
 
     let family = runtime
         .register_font_family()

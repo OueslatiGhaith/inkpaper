@@ -3946,6 +3946,7 @@ dependencies = [
  "clap",
  "embedded-graphics",
  "indoc",
+ "inkpaper-trace",
  "inkpaper-ui",
  "inkpaper-ui-eink",
  "miniz_oxide 0.9.1",

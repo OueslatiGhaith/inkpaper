@@ -58,11 +58,10 @@ x4-trace-log output="target/perf/latest-trace.log":
     just x4-trace 2>&1 | tee "{{output}}"
 
 x4-trace-report log="target/perf/latest-trace.log":
-    cargo xtask perf summary "{{log}}"
-    cargo xtask trace-perfetto "{{log}}"
+    cargo xtask trace "{{log}}"
 
-x4-trace-compare before="target/perf/before-trace.log" after="target/perf/latest-trace.log":
-    cargo xtask perf compare "{{before}}" "{{after}}"
+x4-trace-open log="target/perf/latest-trace.log":
+    cargo xtask trace "{{log}}" --open
 
 x4-glyph-profile output="target/perf/glyph-profile.log":
     mkdir -p target/perf
