@@ -135,6 +135,13 @@ pub trait IntoMetricValue {
     fn into_metric_value(self) -> u64;
 }
 
+/// Emits a structured metrics snapshot directly into the active trace recorder.
+///
+/// Usually derived via `#[derive(inkpaper_trace::TraceMetrics)]`.
+pub trait TraceMetrics {
+    fn record_trace_metrics(&self);
+}
+
 macro_rules! impl_unsigned_metric_value {
     ($($ty:ty),+ $(,)?) => {
         $(

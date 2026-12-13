@@ -181,9 +181,12 @@ impl Parse for InstrumentArgs {
                             ));
                         }
 
-                        content.parse::<Token![=]>()?;
-
-                        let value = content.parse::<Expr>()?;
+                        let value = if content.peek(Token![=]) {
+                            content.parse::<Token![=]>()?;
+                            content.parse::<Expr>()?
+                        } else {
+                            syn::parse_quote!(#name)
+                        };
 
                         fields.push(FieldArg { name, value });
 
@@ -285,6 +288,26 @@ mod tests {
         assert!(expanded.contains("\"paginate\""));
 
         assert!(expanded.contains("chapter = chapter_index"));
+    }
+
+    #[test]
+    fn instruments_shorthand_field() {
+        let expanded = expand_instrument(
+            quote! {
+                target = "ui.render",
+                fields(frame_id, full = is_full)
+            },
+            quote! {
+                fn render(frame_id: u32, is_full: bool) {
+                    let _ = (frame_id, is_full);
+                }
+            },
+        )
+        .unwrap()
+        .to_string();
+
+        assert!(expanded.contains("frame_id = frame_id"));
+        assert!(expanded.contains("full = is_full"));
     }
 
     #[test]

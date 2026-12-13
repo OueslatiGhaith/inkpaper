@@ -20,7 +20,7 @@ fn monotonic_clock() -> u64 {
     target = "test.instrument",
     name = "work",
     fields(
-        value = value,
+        value,
         positive = value > 0,
     ),
 )]

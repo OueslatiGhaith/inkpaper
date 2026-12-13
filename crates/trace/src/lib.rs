@@ -12,12 +12,17 @@ mod recording;
 #[cfg(feature = "recording")]
 mod text;
 
-pub use inkpaper_trace_macros::instrument;
+pub use inkpaper_trace_macros::{TraceMetrics, instrument};
 
 pub use metadata::{
-    Callsite, Field, IntoMetricValue, IntoValue, Metadata, MetricCallsite, MetricKind, Value,
-    ValueKind,
+    Callsite, Field, IntoMetricValue, IntoValue, Metadata, MetricCallsite, MetricKind,
+    TraceMetrics, Value, ValueKind,
 };
+
+#[inline(always)]
+pub fn record_metrics<T: TraceMetrics>(metrics: &T) {
+    metrics.record_trace_metrics();
+}
 
 #[cfg(feature = "recording")]
 pub use recording::{
@@ -75,6 +80,12 @@ pub mod __private {
     #[inline(always)]
     pub fn enabled() -> bool {
         crate::recording::is_recording()
+    }
+
+    #[cfg(not(feature = "recording"))]
+    #[inline(always)]
+    pub const fn enabled() -> bool {
+        false
     }
 
     #[cfg(feature = "recording")]
