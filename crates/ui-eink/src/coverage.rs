@@ -198,6 +198,8 @@ where
     let height = usize::from(bitmap.height());
 
     if width == 0 || height == 0 {
+        record_coverage_trace(0, 0);
+
         #[cfg(feature = "metrics")]
         report.record_coverage_bitmap(0, 0);
 
@@ -214,14 +216,12 @@ where
     let foreground = color_to_gray2(color);
     let darkness = bitmap.darkness();
 
-    #[cfg(feature = "metrics")]
     let samples = u64::try_from(coverage.len()).unwrap_or(u64::MAX);
 
     match coverage_mode {
         EInkCoverageMode::BinaryThreshold => {
             let min_coverage = darkness.min_coverage_for(128);
 
-            #[cfg(feature = "metrics")]
             let mut accepted = 0u64;
 
             let pixels = coverage
@@ -239,8 +239,7 @@ where
                         return None;
                     }
 
-                    #[cfg(feature = "metrics")]
-                    {
+                    if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
                         accepted += 1;
                     }
 
@@ -248,6 +247,8 @@ where
                 });
 
             let result = target.draw_iter(pixels);
+
+            record_coverage_trace(samples, accepted);
 
             #[cfg(feature = "metrics")]
             report.record_coverage_bitmap(samples, accepted);
@@ -278,20 +279,18 @@ where
                 );
 
                 if let Some(accepted) = blitter(target, bitmap) {
+                    record_coverage_trace(samples, accepted);
+
                     #[cfg(feature = "metrics")]
                     report.record_coverage_bitmap(samples, accepted);
 
                     #[cfg(not(feature = "metrics"))]
-                    {
-                        let _ = report;
-                        let _ = accepted;
-                    }
+                    let _ = report;
 
                     return Ok(());
                 }
             }
 
-            #[cfg(feature = "metrics")]
             let mut accepted = 0u64;
 
             let pixels = coverage
@@ -305,8 +304,7 @@ where
                         return None;
                     }
 
-                    #[cfg(feature = "metrics")]
-                    {
+                    if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
                         accepted += 1;
                     }
 
@@ -314,6 +312,8 @@ where
                 });
 
             let result = target.draw_iter(pixels);
+
+            record_coverage_trace(samples, accepted);
 
             #[cfg(feature = "metrics")]
             report.record_coverage_bitmap(samples, accepted);
@@ -328,7 +328,6 @@ where
             // the frame needs native gray only where blending produced it
             report.include(gray2_tone(foreground));
 
-            #[cfg(feature = "metrics")]
             let mut accepted = 0u64;
 
             let solid_pixels =
@@ -347,8 +346,7 @@ where
                             return None;
                         }
 
-                        #[cfg(feature = "metrics")]
-                        {
+                        if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
                             accepted += 1;
                         }
 
@@ -382,11 +380,12 @@ where
 
                 target.draw_iter(core::iter::once(EgPixel(point, color)))?;
 
-                #[cfg(feature = "metrics")]
-                {
+                if cfg!(feature = "metrics") || inkpaper_trace::__private::enabled() {
                     accepted += 1;
                 }
             }
+
+            record_coverage_trace(samples, accepted);
 
             #[cfg(feature = "metrics")]
             report.record_coverage_bitmap(samples, accepted);
@@ -397,6 +396,13 @@ where
             Ok(())
         }
     }
+}
+
+#[inline(always)]
+fn record_coverage_trace(samples: u64, accepted: u64) {
+    inkpaper_trace::counter!(target: "ui.coverage", "bitmaps", 1u32);
+    inkpaper_trace::counter!(target: "ui.coverage", "samples", samples, unit: "pixels");
+    inkpaper_trace::counter!(target: "ui.coverage", "accepted", accepted, unit: "pixels");
 }
 
 fn coverage_point(origin: Point, width: usize, index: usize) -> Option<EgPoint> {

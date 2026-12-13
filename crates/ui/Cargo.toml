@@ -21,6 +21,7 @@ embedded-graphics = { workspace = true, optional = true }
 harfrust = { version = "0.16.1", optional = true, default-features = false, features = ["libm"] }
 heapless = { workspace = true }
 icu_properties = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
+inkpaper-trace = { path = "../trace" }
 inkpaper-ui-macros = { path = "../ui-macros", optional = true }
 inkpaper-ui-style-schema = { path = "../ui-style-schema" }
 libm = "0.2.16"

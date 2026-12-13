@@ -1218,6 +1218,7 @@ dependencies = [
  "embassy-futures",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
+ "inkpaper-trace",
 ]
 
 [[package]]
@@ -2301,6 +2302,7 @@ dependencies = [
  "harfrust",
  "heapless 0.9.3",
  "icu_properties",
+ "inkpaper-trace",
  "inkpaper-ui",
  "inkpaper-ui-macros",
  "inkpaper-ui-style-schema",
@@ -2320,6 +2322,7 @@ version = "0.1.0"
 dependencies = [
  "defmt 1.1.1",
  "embedded-graphics",
+ "inkpaper-trace",
  "inkpaper-ui",
 ]
 

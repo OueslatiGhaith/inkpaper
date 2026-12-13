@@ -41,6 +41,22 @@ pub enum DisplayPhase {
     PowerOff,
 }
 
+impl DisplayPhase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::PowerOn => "power_on",
+            Self::BinaryFullRefresh => "binary_full_refresh",
+            Self::BinaryFastRefresh => "binary_fast_refresh",
+            Self::GrayscaleBaseRefresh => "grayscale_base_refresh",
+            Self::GrayscalePrecondition => "grayscale_precondition",
+            Self::GrayscaleActivate => "grayscale_activate",
+            Self::GrayscaleRefresh => "grayscale_refresh",
+            Self::PowerOff => "power_off",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ProtocolError {
@@ -244,6 +260,7 @@ where
     type Error = Error<SPI::Error, CS::Error, DC::Error, RESET::Error, BUSY::Error>;
 
     async fn command(&mut self, command: u8) -> Result<(), Self::Error> {
+        let _timer = inkpaper_trace::timer!(target: "display.io", "spi");
         self.ensure_no_stream()?;
 
         self.dc.set_low().map_err(Error::DataCommand)?;
@@ -252,6 +269,8 @@ where
         let result = self.spi.write(&[command]).await;
         let cs_result = cs.finish().map_err(Error::ChipSelect);
 
+        inkpaper_trace::counter!(target: "display.io", "bytes", 1u32, unit: "bytes");
+
         match result {
             Err(error) => Err(Error::Spi(error)),
             Ok(()) => cs_result,
@@ -259,6 +278,7 @@ where
     }
 
     async fn data(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+        let _timer = inkpaper_trace::timer!(target: "display.io", "spi");
         self.ensure_no_stream()?;
 
         self.dc.set_high().map_err(Error::DataCommand)?;
@@ -266,6 +286,8 @@ where
 
         let result = self.spi.write(data).await;
         let cs_result = cs.finish().map_err(Error::ChipSelect);
+
+        inkpaper_trace::counter!(target: "display.io", "bytes", data.len(), unit: "bytes");
 
         match result {
             Err(error) => Err(Error::Spi(error)),
@@ -277,6 +299,7 @@ where
     where
         D: DelayNs,
     {
+        let _span = inkpaper_trace::async_span!(target: "display.io", "reset");
         self.ensure_no_stream()?;
 
         self.reset.set_high().map_err(Error::Reset)?;
@@ -324,7 +347,25 @@ where
         }
     }
 
+    async fn wait_busy_for<D>(
+        &mut self,
+        polarity: BusyPolarity,
+        phase: DisplayPhase,
+        delay: &mut D,
+    ) -> Result<(), Self::Error>
+    where
+        D: DelayNs,
+    {
+        let _span = inkpaper_trace::async_span!(
+            target: "display.busy",
+            "wait",
+            phase = phase.as_str(),
+        );
+        self.wait_busy(polarity, delay).await
+    }
+
     async fn begin_data_stream(&mut self) -> Result<(), Self::Error> {
+        let _timer = inkpaper_trace::timer!(target: "display.io", "spi");
         self.ensure_no_stream()?;
 
         self.dc.set_high().map_err(Error::DataCommand)?;
@@ -336,6 +377,8 @@ where
     }
 
     async fn stream_data(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+        let _timer = inkpaper_trace::timer!(target: "display.io", "spi");
+        let _stream_timer = inkpaper_trace::timer!(target: "display.stream", "write");
         if !self.stream_open {
             return Err(Error::Protocol(ProtocolError::StreamNotOpen));
         }
@@ -347,10 +390,14 @@ where
             return Err(Error::Spi(error));
         }
 
+        inkpaper_trace::counter!(target: "display.io", "bytes", data.len(), unit: "bytes");
+        inkpaper_trace::counter!(target: "display.stream", "bytes", data.len(), unit: "bytes");
+
         Ok(())
     }
 
     fn end_data_stream(&mut self) -> Result<(), Self::Error> {
+        let _timer = inkpaper_trace::timer!(target: "display.io", "spi");
         if !self.stream_open {
             return Err(Error::Protocol(ProtocolError::StreamNotOpen));
         }

@@ -179,6 +179,10 @@ pub trait PaintResources {
         paint: ImagePaint,
         clip: Option<Rect>,
     ) -> Result<(), PaintError<P::Error>>;
+
+    fn emit_trace_metrics(&self) {}
+
+    fn reset_trace_metrics(&mut self) {}
 }
 
 /// no fonts or images: text and image nodes paint nothing

@@ -629,14 +629,25 @@ impl<RESOURCES> Runtime<RESOURCES> {
             return Ok(None);
         };
 
-        let report = self.frame.paint_with_runtime_and_damage(
-            root,
-            &self.entities,
-            &self.callbacks,
-            &mut self.resources,
-            damage,
-            painter,
-        )?;
+        let report = {
+            let _span = inkpaper_trace::span!(target: "ui.render", "paint");
+            self.frame.paint_with_runtime_and_damage(
+                root,
+                &self.entities,
+                &self.callbacks,
+                &mut self.resources,
+                damage,
+                painter,
+            )?
+        };
+
+        #[cfg(feature = "metrics")]
+        if inkpaper_trace::__private::enabled() {
+            inkpaper_trace::record_metrics(&self.frame.performance_metrics());
+            self.resources.emit_trace_metrics();
+            self.frame.reset_performance_metrics();
+            self.resources.reset_trace_metrics();
+        }
 
         Ok(Some(report))
     }
@@ -1314,6 +1325,7 @@ where
             Invalidation::None => return Ok(DamageRegion::none()),
             Invalidation::Paint => invalidation.damage(),
             Invalidation::Layout => {
+                let _span = inkpaper_trace::span!(target: "ui.render", "layout");
                 let _phase = phase(FramePhase::Layout);
                 self.layout(viewport).ok_or(FrameBuildError::RootNotSet)?;
 
@@ -1321,10 +1333,12 @@ where
             }
             Invalidation::Rebuild => {
                 {
+                    let _span = inkpaper_trace::span!(target: "ui.render", "rebuild");
                     let _phase = phase(FramePhase::Rebuild);
                     self.rebuild()?;
                 }
                 {
+                    let _span = inkpaper_trace::span!(target: "ui.render", "layout");
                     let _phase = phase(FramePhase::Layout);
                     self.layout(viewport).ok_or(FrameBuildError::RootNotSet)?;
                 }

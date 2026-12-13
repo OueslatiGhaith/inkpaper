@@ -17,14 +17,19 @@ use crate::{
 
 /// how much text painting did since the last reset
 #[cfg(feature = "metrics")]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, inkpaper_trace::TraceMetrics)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[trace(target = "ui.text", skip_zero)]
 pub struct TextPaintMetrics {
     pub draw_calls: u64,
     pub shaped_glyphs: u64,
+    #[trace(target = "ui.pair_cache", name = "lookups")]
     pub pair_cache_lookups: u64,
+    #[trace(target = "ui.pair_cache", name = "hits")]
     pub pair_cache_hits: u64,
+    #[trace(target = "ui.pair_cache", name = "misses")]
     pub pair_cache_misses: u64,
+    #[trace(target = "ui.pair_cache", name = "collisions")]
     pub pair_cache_collisions: u64,
 }
 
@@ -345,6 +350,34 @@ impl<const FONTS: usize, const GLYPH_SLOTS: usize, const GLYPH_BYTES: usize, con
         };
 
         paint_image(painter, image, bounds, paint, Some(clip)).map_err(PaintError::Painter)
+    }
+
+    fn emit_trace_metrics(&self) {
+        #[cfg(feature = "metrics")]
+        {
+            inkpaper_trace::record_metrics(&self.text_paint_metrics());
+            inkpaper_trace::record_metrics(&self.glyph_cache_metrics());
+            inkpaper_trace::gauge!(
+                target: "ui.glyph_cache",
+                "bytes_used",
+                self.glyph_cache_used_bytes(),
+                unit: "bytes",
+            );
+            inkpaper_trace::gauge!(
+                target: "ui.glyph_cache",
+                "bytes_capacity",
+                self.glyph_cache_capacity_bytes(),
+                unit: "bytes",
+            );
+        }
+    }
+
+    fn reset_trace_metrics(&mut self) {
+        #[cfg(feature = "metrics")]
+        {
+            self.reset_glyph_cache_metrics();
+            self.reset_text_paint_metrics();
+        }
     }
 }
 
