@@ -2,12 +2,18 @@
 
 extern crate self as inkpaper_trace;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "std"))]
 extern crate std;
 
 #[cfg(feature = "sink-defmt")]
 mod defmt_sink;
+#[cfg(feature = "std")]
+mod host;
 mod metadata;
+#[cfg(feature = "std")]
+pub mod parse;
+#[cfg(feature = "std")]
+pub mod perfetto;
 #[cfg(feature = "recording")]
 mod recording;
 #[cfg(feature = "recording")]
@@ -22,6 +28,15 @@ pub use metadata::{
 
 #[cfg(feature = "sink-defmt")]
 pub use defmt_sink::defmt_sink;
+#[cfg(feature = "std")]
+pub use host::{PerfettoFileError, PerfettoFileGuard, StdClock, init_perfetto_file};
+#[cfg(feature = "std")]
+pub use parse::{
+    ParseError, ParsedCallsite, ParsedCapture, ParsedMetric, ParsedMetricDefinition, ParsedSpan,
+    ParsedValue, capture_to_parsed, parse_captures,
+};
+#[cfg(feature = "std")]
+pub use perfetto::{PerfettoError, build_perfetto, convert_log_to_perfetto};
 #[cfg(feature = "recording")]
 pub use recording::{
     AsyncSpan, CallsiteDefinition, CallsiteId, CaptureEntry, CapturedMetric, CapturedSpan,

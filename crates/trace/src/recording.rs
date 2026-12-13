@@ -1517,6 +1517,16 @@ impl Drop for MetricTimer {
 }
 
 #[cfg(test)]
+pub(crate) static GLOBAL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
 fn reset_for_test() {
     set_recording_enabled(false);
 
@@ -1529,11 +1539,13 @@ fn reset_for_test() {
 mod tests {
     use core::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 
-    use std::{string::String, sync::Mutex as StdMutex};
+    use std::string::String;
 
-    use crate::{CycleClock, MetricKind, SpanKind, TraceCapture, capture, flush, init};
+    use crate::{
+        CycleClock, MetricKind, SpanKind, TraceCapture, capture, flush, init,
+        recording::test_lock,
+    };
 
-    static TEST_LOCK: StdMutex<()> = StdMutex::new(());
     static CYCLE_CLOCK: AtomicU32 = AtomicU32::new(0);
     static MONOTONIC_CLOCK: AtomicU64 = AtomicU64::new(0);
     static TRACK_ID: AtomicU8 = AtomicU8::new(0);
@@ -1569,12 +1581,6 @@ mod tests {
 
     fn test_sink(capture: &TraceCapture) {
         FLUSHED_SPANS.fetch_add(capture.spans() as u32, Ordering::Relaxed);
-    }
-
-    fn test_lock() -> std::sync::MutexGuard<'static, ()> {
-        TEST_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn evaluated_field() -> u32 {
