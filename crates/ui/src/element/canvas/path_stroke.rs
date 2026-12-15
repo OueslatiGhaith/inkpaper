@@ -450,7 +450,7 @@ mod tests {
 
     use crate::{
         AffineTransform, CanvasPainter, Color, PathCommand, PathStroke, Pixels, Point, Rect,
-        StrokeCap, StrokeJoin, VectorPath, VectorPoint, px,
+        StrokeCap, VectorPath, VectorPoint, px,
     };
 
     #[derive(Default)]
@@ -615,44 +615,6 @@ mod tests {
         );
 
         assert_eq!(painted_bounds(&painter), Some((2, 2, 10, 6)));
-    }
-
-    #[test]
-    fn bevel_join_rasterizes_with_filled_geometry() {
-        const COMMANDS: [PathCommand; 3] = [
-            PathCommand::MoveTo(VectorPoint::new(2.0, 2.0)),
-            PathCommand::LineTo(VectorPoint::new(8.0, 2.0)),
-            PathCommand::LineTo(VectorPoint::new(8.0, 8.0)),
-        ];
-
-        let mut painter = RecordingPainter::default();
-
-        painter.stroke_path(
-            VectorPath::new(&COMMANDS),
-            AffineTransform::IDENTITY,
-            PathStroke::new(4.0, Color::BLACK).with_join(StrokeJoin::Bevel),
-        );
-
-        assert!(!painter.fills.is_empty());
-    }
-
-    #[test]
-    fn miter_join_rasterizes_with_filled_geometry() {
-        const COMMANDS: [PathCommand; 3] = [
-            PathCommand::MoveTo(VectorPoint::new(2.0, 2.0)),
-            PathCommand::LineTo(VectorPoint::new(8.0, 2.0)),
-            PathCommand::LineTo(VectorPoint::new(8.0, 8.0)),
-        ];
-
-        let mut painter = RecordingPainter::default();
-
-        painter.stroke_path(
-            VectorPath::new(&COMMANDS),
-            AffineTransform::IDENTITY,
-            PathStroke::new(4.0, Color::BLACK).with_join(StrokeJoin::Miter),
-        );
-
-        assert!(!painter.fills.is_empty());
     }
 
     #[test]

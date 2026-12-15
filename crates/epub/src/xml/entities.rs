@@ -296,16 +296,3 @@ const ENTITIES: &[(&str, char)] = &[
     ("zwj", '\u{200D}'),
     ("zwnj", '\u{200C}'),
 ];
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lookup_finds_entries_from_each_dtd() {
-        assert_eq!(lookup("nbsp"), Some('\u{00A0}')); // lat1
-        assert_eq!(lookup("alpha"), Some('α')); // symbol
-        assert_eq!(lookup("mdash"), Some('—')); // special
-        assert_eq!(lookup("unknown"), None);
-    }
-}

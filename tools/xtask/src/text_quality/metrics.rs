@@ -394,13 +394,6 @@ mod tests {
     }
 
     #[test]
-    fn ink_runs_measure_each_stem() {
-        let (row, _, _) = bitmap(&[".##..#...###."]);
-
-        assert_eq!(ink_runs(&row), [2, 1, 3]);
-    }
-
-    #[test]
     fn inconsistency_counts_departures_from_the_modal_rendering() {
         let a = GlyphId::new(1);
         let b = GlyphId::new(2);

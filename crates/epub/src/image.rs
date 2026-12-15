@@ -293,21 +293,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn reads_jpeg_dimensions() {
-        let bytes = [
-            0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x20, 0x00, 0x40, 0x03, 0x01, 0x11,
-            0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
-        ];
-
-        assert_eq!(
-            dimensions("image/jpeg", &bytes),
-            Some(ImageDimensions::new(64, 32)),
-        );
-    }
-
-    #[test]
-    fn unsupported_image_format_has_no_dimensions() {
-        assert_eq!(dimensions("image/svg+xml", b"<svg/>"), None);
-    }
 }

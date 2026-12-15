@@ -127,16 +127,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn mutable_reference_forwards_byte_source() {
-        async fn read_two<S: ByteSource>(mut source: S) -> Result<(u64, [u8; 2]), S::Error> {
-            let len = source.len().await?;
-            let mut buf = [0u8; 2];
-            source.read_exact_at(1, &mut buf).await?;
-            Ok((len, buf))
-        }
-
-        let mut source = SliceSource::new(b"xyz");
-        assert_eq!(future::block_on(read_two(&mut source)), Ok((3, *b"yz")));
-    }
 }

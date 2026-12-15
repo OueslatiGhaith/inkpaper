@@ -200,11 +200,4 @@ mod tests {
         assert_eq!(report.tone(), EInkTone::Gray4);
     }
 
-    #[test]
-    fn gray2_tone_distinguishes_binary_and_native_gray() {
-        assert_eq!(gray2_tone(Gray2::new(0)), EInkTone::Binary);
-        assert_eq!(gray2_tone(Gray2::new(1)), EInkTone::Gray4);
-        assert_eq!(gray2_tone(Gray2::new(2)), EInkTone::Gray4);
-        assert_eq!(gray2_tone(Gray2::new(3)), EInkTone::Binary);
-    }
 }

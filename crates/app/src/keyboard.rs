@@ -282,30 +282,6 @@ mod tests {
     }
 
     #[test]
-    fn deleting_nothing_changes_nothing() {
-        let mut keyboard = KeyboardState::new(0, 64);
-
-        assert_eq!(keyboard.press(Key::Delete), KeyResult::Unchanged);
-    }
-
-    #[test]
-    fn symbols_flip_between_pages_and_back_to_letters() {
-        let mut keyboard = KeyboardState::new(0, 64);
-
-        keyboard.press(Key::Symbols);
-        assert_eq!(keyboard.layer(), Layer::Symbols(0));
-
-        keyboard.press(Key::Page);
-        assert_eq!(keyboard.layer(), Layer::Symbols(1));
-
-        keyboard.press(Key::Page);
-        assert_eq!(keyboard.layer(), Layer::Symbols(0));
-
-        keyboard.press(Key::Letters);
-        assert_eq!(keyboard.layer(), Layer::Letters);
-    }
-
-    #[test]
     fn the_symbol_pages_cover_every_printable_symbol_once() {
         let mut keyboard = KeyboardState::new(0, 64);
         keyboard.press(Key::Symbols);

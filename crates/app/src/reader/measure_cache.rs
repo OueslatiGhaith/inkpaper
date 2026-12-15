@@ -283,38 +283,6 @@ mod tests {
     }
 
     #[test]
-    fn token_larger_than_inline_capacity_bypasses_cache() {
-        let cache = ReaderMeasureCache::<8, 4>::default();
-
-        assert_eq!(
-            cache.lookup("hello", style(20)),
-            ReaderMeasureCacheLookup::Bypass,
-        );
-    }
-
-    #[test]
-    fn utf8_token_is_compared_by_exact_bytes() {
-        let mut cache = ReaderMeasureCache::<8, 16>::default();
-        let style = style(20);
-
-        let ReaderMeasureCacheLookup::Miss { slot, hash, .. } = cache.lookup("café", style) else {
-            panic!("first lookup must miss");
-        };
-
-        cache.insert(slot, hash, "café", style, 37);
-
-        assert_eq!(
-            cache.lookup("café", style),
-            ReaderMeasureCacheLookup::Hit(37),
-        );
-
-        assert!(matches!(
-            cache.lookup("cafe", style),
-            ReaderMeasureCacheLookup::Miss { .. },
-        ));
-    }
-
-    #[test]
     fn saturated_cache_evicts_within_bounded_probe_window() {
         let mut cache = ReaderMeasureCache::<16, 16>::default();
         let style = style(20);

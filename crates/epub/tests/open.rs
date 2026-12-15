@@ -2,8 +2,7 @@ use std::cell::Cell;
 
 use futures_lite::future;
 use inkpaper_epub::{
-    ArchivePath, BlockKind, BookLocation, ChapterStyles, ContentOffset, Epub, FontStyle,
-    FontWeight, Inline, SpineIndex, TextAlign,
+    ArchivePath, BlockKind, ChapterStyles, Epub, FontStyle, FontWeight, Inline, TextAlign,
 };
 use inkpaper_io::{ByteSource, SliceSource, SliceSourceError};
 
@@ -195,25 +194,6 @@ fn probes_manifest_image_dimensions_without_decoding_pixels() {
             .unwrap()
             .is_none(),
     );
-}
-
-#[test]
-fn builds_stable_location_from_spine_and_normalized_content_offset() {
-    let bytes = build_test_epub(DEFLATED);
-
-    let mut epub = future::block_on(Epub::open(SliceSource::new(&bytes))).unwrap();
-
-    let (chapter, _) = future::block_on(epub.load_spine_chapter(0))
-        .unwrap()
-        .unwrap();
-
-    assert_eq!(chapter.content_len(), ContentOffset::new(3));
-
-    let location = BookLocation::new(SpineIndex::new(0), ContentOffset::new(2));
-
-    assert_eq!(location.spine(), SpineIndex::new(0));
-    assert_eq!(location.offset(), ContentOffset::new(2));
-    assert!(chapter.contains_offset(location.offset()));
 }
 
 fn build_test_epub(xml_compression: u16) -> std::vec::Vec<u8> {

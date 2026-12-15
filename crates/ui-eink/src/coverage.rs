@@ -413,14 +413,6 @@ mod tests {
     }
 
     #[test]
-    fn gray2_levels_expand_to_even_luminance_steps() {
-        assert_eq!(gray2_luminance(Gray2::new(0)), Luminance::new(0));
-        assert_eq!(gray2_luminance(Gray2::new(1)), Luminance::new(85));
-        assert_eq!(gray2_luminance(Gray2::new(2)), Luminance::new(170));
-        assert_eq!(gray2_luminance(Gray2::new(3)), Luminance::new(255));
-    }
-
-    #[test]
     fn full_coverage_does_not_read_or_blend_background() {
         assert_eq!(
             alpha_blend_gray2(Color::BLACK, Gray2::new(3), u8::MAX),

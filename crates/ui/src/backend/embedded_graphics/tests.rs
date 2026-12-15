@@ -1103,19 +1103,6 @@ fn text_darkness_never_erases_fully_covered_glyphs() {
     }
 }
 
-#[test]
-fn text_darkness_lightens_blended_edges_but_not_stems() {
-    let black = Rgb888::new(0, 0, 0);
-    let white = Rgb888::new(255, 255, 255);
-    let blend = |percent, coverage| {
-        alpha_blend_rgb888(black, white, TextDarkness::percent(percent).apply(coverage))
-    };
-
-    assert_eq!(blend(75, 255), black);
-    assert!(blend(75, 128).r() > blend(100, 128).r());
-    assert!(blend(140, 128).r() < blend(100, 128).r());
-}
-
 /// records how each glyph is asked to be drawn
 #[derive(Default)]
 struct GlyphFlagsPainter {

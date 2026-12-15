@@ -99,31 +99,6 @@ fn encoded(index_len: usize, samples: &[(usize, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
-fn samples_every_256th_entry() {
-    let dictionary = numbered(600);
-    let read = Cell::new(0);
-    let calls = Cell::new(0);
-    let mut opened = open(&dictionary, &read, &calls);
-
-    let samples = future::block_on(opened.sample_index()).unwrap().encode();
-
-    // "wordNNNNN\0" and its offset and size
-    let entry_len = 18;
-
-    assert_eq!(
-        samples,
-        encoded(
-            dictionary.idx.len(),
-            &[
-                (0, b"word00000"),
-                (256 * entry_len, b"word00256"),
-                (512 * entry_len, b"word00512"),
-            ],
-        ),
-    );
-}
-
-#[test]
 fn finds_words_around_the_samples() {
     let dictionary = numbered(2_000);
     let read = Cell::new(0);

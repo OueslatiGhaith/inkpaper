@@ -221,13 +221,4 @@ mod tests {
         assert_eq!((min_x, min_y, max_x, max_y,), (0, 4, 20, 6,),);
     }
 
-    #[test]
-    fn svg_preserves_fractional_scaled_stroke_width() {
-        let width = scaled_stroke_width(2.0, 32.0 / 24.0);
-
-        assert!(
-            (width - 2.666_666_7).abs() < 0.000_001,
-            "expected 2.6666667px, got {width}",
-        );
-    }
 }

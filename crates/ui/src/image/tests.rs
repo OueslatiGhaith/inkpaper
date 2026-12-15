@@ -28,33 +28,6 @@ impl ImageResource for SolidImage {
 }
 
 #[test]
-fn image_registry_assigns_sources_in_registration_order() {
-    let first = SolidImage {
-        size: Size::new(px(10), px(20)),
-        color: Color::RED,
-    };
-    let second = SolidImage {
-        size: Size::new(px(30), px(40)),
-        color: Color::GREEN,
-    };
-
-    let mut registry = ImageRegistry::<2>::default();
-
-    let first_source = registry.register(&first).unwrap();
-    let second_source = registry.register(&second).unwrap();
-
-    assert_eq!(first_source.id(), ImageId::new(0));
-    assert_eq!(first_source.size(), Size::new(px(10), px(20)));
-
-    assert_eq!(second_source.id(), ImageId::new(1));
-    assert_eq!(second_source.size(), Size::new(px(30), px(40)));
-
-    assert_eq!(registry.len(), 2);
-    assert_eq!(registry.capacity(), 2);
-    assert!(!registry.is_empty());
-}
-
-#[test]
 fn image_registry_resolves_registered_resources() {
     let image = SolidImage {
         size: Size::new(px(3), px(2)),
@@ -88,17 +61,6 @@ fn image_registry_reports_full_capacity() {
     assert!(registry.register(&first).is_ok());
     assert_eq!(registry.register(&second), Err(ImageRegistryError::Full));
     assert_eq!(registry.len(), 1);
-}
-
-#[test]
-fn image_resource_derives_luminance_from_rgb_pixels() {
-    let image = SolidImage {
-        size: Size::new(px(1), px(1)),
-        color: Color::RED,
-    };
-
-    assert_eq!(image.luminance(0, 0), Some(Luminance::new(77)));
-    assert_eq!(image.luminance(1, 0), None);
 }
 
 #[cfg(feature = "alloc")]

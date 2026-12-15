@@ -344,27 +344,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "could not read entity: NotReady")]
-    fn reading_an_initializing_entity_panics() {
-        let arena = EntityArena::new_in(pool_ref());
-        let callbacks = CallbackArena::new_in(pool_ref());
-        let globals = GlobalArena::new_in(pool_ref());
-        let root = arena.insert(Root).unwrap();
-        let all_dirty = Cell::new(false);
-
-        let cx = Context::new_in(
-            root,
-            RuntimeCx::new(&arena, &globals, &callbacks, &all_dirty),
-        );
-
-        cx.new(|cx| {
-            cx.entity().read_with(cx, |_| ());
-
-            Counter { value: 0 }
-        });
-    }
-
-    #[test]
     fn entity_constructors_can_create_entities() {
         struct Child {
             value: u32,

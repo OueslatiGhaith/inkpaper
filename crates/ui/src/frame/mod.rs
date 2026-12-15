@@ -500,18 +500,6 @@ impl FrameArena {
             .unwrap_or_default()
     }
 
-    /// the text style a text or svg node was mounted with
-    #[cfg(test)]
-    pub(crate) fn text_style_patch(&self, id: NodeId) -> Option<TextStyle> {
-        match self.node(id).kind {
-            NodeKind::Text { style, .. }
-            | NodeKind::Svg {
-                text_style: style, ..
-            } => Some(self.text_styles[usize::from(style)]),
-            _ => None,
-        }
-    }
-
     /// keeps room for one more resolved text style, for a node that changes the style it
     /// inherits
     fn reserve_text_style_change(&mut self) -> Result<(), MountError> {

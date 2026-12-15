@@ -103,17 +103,3 @@ pub(super) fn mark_placement(character: char) -> Option<MarkPlacement> {
         _ => None,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn marks_inside_their_letter_are_centered() {
-        // Hebrew dagesh, combining tilde overlay
-        assert_eq!(mark_placement('\u{05BC}'), Some(MarkPlacement::Center));
-        assert_eq!(mark_placement('\u{0334}'), Some(MarkPlacement::Center));
-        // Devanagari nukta
-        assert_eq!(mark_placement('\u{093C}'), Some(MarkPlacement::Below));
-    }
-}

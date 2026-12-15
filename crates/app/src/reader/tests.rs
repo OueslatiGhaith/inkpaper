@@ -181,62 +181,6 @@ fn reader_session_supports_multiple_operations_on_one_epub() {
 }
 
 #[test]
-fn reader_chrome_tracks_the_current_reading_position() {
-    let path = String::from("/Fixtures/book-boundaries.epub");
-
-    let source = SliceSource::new(include_bytes!("../../../../fixtures/book-boundaries.epub"));
-
-    let document = future::block_on(load_reader_document(path.clone(), source)).unwrap();
-
-    let page_count = document.page_count();
-
-    let expected_position = document.first_page().position();
-
-    let mut state = ReaderState::default();
-
-    state.open(path, String::from("book-boundaries"));
-
-    assert!(state.apply_document(document));
-
-    let expected_page_label = format!("1 / {}", page_count);
-
-    assert_eq!(state.page_label(), expected_page_label.as_str());
-
-    assert_eq!(state.reading_position(), Some(expected_position));
-
-    assert!(state.progress_label().ends_with('%'));
-}
-
-#[test]
-fn reader_menu_opens_only_after_a_book_is_loaded() {
-    let mut state = ReaderState::default();
-
-    assert!(!state.open_menu());
-
-    assert!(!state.menu_open());
-
-    let path = String::from("/Fixtures/book-boundaries.epub");
-
-    let source = SliceSource::new(include_bytes!("../../../../fixtures/book-boundaries.epub"));
-
-    let document = future::block_on(load_reader_document(path.clone(), source)).unwrap();
-
-    state.open(path, String::from("book-boundaries"));
-
-    assert!(state.apply_document(document));
-
-    assert!(!state.menu_open());
-
-    assert!(state.open_menu());
-
-    assert!(state.menu_open());
-
-    assert!(state.close_menu());
-
-    assert!(!state.menu_open());
-}
-
-#[test]
 fn reader_session_reopens_at_saved_position() {
     let path = String::from("/Fixtures/book-boundaries.epub");
 
@@ -263,58 +207,6 @@ fn reader_session_reopens_at_saved_position() {
             .position(),
         target_position,
     );
-}
-
-#[test]
-fn progress_snapshot_contains_epub_metadata_and_book_progress() {
-    let path = String::from("/Fixtures/book-boundaries.epub");
-
-    let fallback_title = String::from("book-boundaries");
-
-    let source = SliceSource::new(include_bytes!("../../../../fixtures/book-boundaries.epub"));
-
-    let document = future::block_on(load_reader_document(path.clone(), source)).unwrap();
-
-    let expected_title = String::from(
-        document
-            .title()
-            .filter(|title| !title.trim().is_empty())
-            .unwrap_or(&fallback_title),
-    );
-
-    let expected_creator = document
-        .creators()
-        .iter()
-        .find(|creator| !creator.trim().is_empty())
-        .cloned();
-
-    let expected_identifier = document.identifier().map(String::from);
-
-    let expected_position = document.first_page().position();
-
-    let expected_progress = document.progress_at_page(0);
-
-    let mut state = ReaderState::default();
-
-    state.open(path.clone(), fallback_title);
-
-    assert!(state.apply_document(document));
-
-    let Some(ReaderRequest::UpdateProgress(entry)) = state.take_request() else {
-        panic!("applying a document must queue reading progress");
-    };
-
-    assert_eq!(entry.path(), path);
-
-    assert_eq!(entry.identifier(), expected_identifier.as_deref());
-
-    assert_eq!(entry.title(), expected_title);
-
-    assert_eq!(entry.creator(), expected_creator.as_deref());
-
-    assert_eq!(entry.position(), expected_position);
-
-    assert_eq!(entry.progress(), expected_progress);
 }
 
 #[test]

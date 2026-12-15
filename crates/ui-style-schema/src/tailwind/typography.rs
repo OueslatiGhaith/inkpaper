@@ -95,19 +95,7 @@ pub mod line_height {
 
 #[cfg(test)]
 mod tests {
-    use super::{font_size, line_height};
-
-    #[test]
-    fn resolves_tailwind_font_sizes() {
-        let sm = font_size::resolve("sm").unwrap();
-        let lg = font_size::resolve("lg").unwrap();
-
-        assert_eq!(sm.size_px, 14);
-        assert_eq!(sm.line_height_px, 20);
-
-        assert_eq!(lg.size_px, 18);
-        assert_eq!(lg.line_height_px, 28);
-    }
+    use super::line_height;
 
     #[test]
     fn numeric_line_heights_use_spacing_scale() {

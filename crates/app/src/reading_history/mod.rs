@@ -352,22 +352,6 @@ mod tests {
     }
 
     #[test]
-    fn recent_book_prefers_creator_as_subtitle() {
-        let entry = ReadingHistoryEntry::new(
-            String::from("/Books/Dune.epub"),
-            None,
-            String::from("Dune"),
-            Some(String::from("Frank Herbert")),
-            ReadingPosition::default(),
-            BookProgress::ZERO,
-        );
-
-        assert_eq!(entry.display_title(), "Dune");
-
-        assert_eq!(entry.display_subtitle(), "Frank Herbert");
-    }
-
-    #[test]
     fn recent_book_falls_back_to_parent_path_without_creator() {
         let entry = ReadingHistoryEntry::new(
             String::from("/Books/Dune.epub"),

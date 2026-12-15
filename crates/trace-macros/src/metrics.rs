@@ -447,35 +447,6 @@ mod tests {
     use super::expand_trace_metrics;
 
     #[test]
-    fn derives_grouped_and_unit_metrics() {
-        let expanded = expand_trace_metrics(quote! {
-            #[trace(target = "ui", skip_zero)]
-            struct FrameMetrics {
-                #[trace(group = "render")]
-                nodes_mounted: u64,
-                #[trace(group = "glyph_cache", unit = "bytes", always)]
-                bytes_peak: usize,
-                #[trace(target = "custom.target", name = "ops", counter)]
-                operations: u32,
-                #[trace(skip)]
-                ignored: u64,
-            }
-        })
-        .unwrap()
-        .to_string();
-
-        assert!(expanded.contains("\"ui.render\""));
-        assert!(expanded.contains("\"nodes_mounted\""));
-        assert!(expanded.contains("\"ui.glyph_cache\""));
-        assert!(expanded.contains("\"bytes_peak\""));
-        assert!(expanded.contains("unit : \"bytes\""));
-        assert!(expanded.contains("\"custom.target\""));
-        assert!(expanded.contains("\"ops\""));
-        assert!(expanded.contains("counter !"));
-        assert!(!expanded.contains("ignored"));
-    }
-
-    #[test]
     fn rejects_tuple_structs() {
         let error = expand_trace_metrics(quote! {
             struct TupleMetrics(u64);

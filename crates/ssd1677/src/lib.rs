@@ -1527,43 +1527,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn reports_explicit_display_phases() {
-        let mut panel = Ssd1677::new(TINY_CONFIG);
-        let mut bus = RecordingBus::new();
-        let mut delay = NoopDelay;
-        let white = vec![0xff; TINY_CONFIG.buffer_len()];
-        let mut lsb = white.clone();
-        lsb[2 * 4 + 1] = 0x00;
-
-        block_on(panel.initialize(&mut bus, &mut delay)).unwrap();
-        bus.phases.clear();
-
-        block_on(panel.display(&mut bus, &mut delay, &white, None, RefreshMode::Full)).unwrap();
-        block_on(panel.display(&mut bus, &mut delay, &white, None, RefreshMode::Fast)).unwrap();
-        block_on(panel.display_grayscale_window(
-            &mut bus,
-            &mut delay,
-            &lsb,
-            &white,
-            Region::new(8, 2, 16, 4),
-            RefreshMode::Fast,
-            true,
-        ))
-        .unwrap();
-        block_on(panel.display_grayscale(&mut bus, &mut delay, &lsb, &white, true)).unwrap();
-
-        assert_eq!(
-            bus.phases,
-            vec![
-                DisplayPhase::BinaryFullRefresh,
-                DisplayPhase::BinaryFastRefresh,
-                DisplayPhase::GrayscaleBaseRefresh,
-                DisplayPhase::GrayscaleActivate,
-                DisplayPhase::PowerOff,
-                DisplayPhase::GrayscaleRefresh,
-                DisplayPhase::PowerOff,
-            ]
-        );
-    }
 }

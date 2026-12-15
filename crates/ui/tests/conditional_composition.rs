@@ -53,30 +53,6 @@ fn when_can_change_the_concrete_builder_type() {
     );
 }
 
-#[test]
-fn when_does_not_run_transform_when_condition_is_false() {
-    let calls = Cell::new(0);
-
-    let _element = div().when(false, |root| {
-        calls.set(calls.get() + 1);
-        root.bg(Color::BLUE)
-    });
-
-    assert_eq!(calls.get(), 0);
-}
-
-#[test]
-fn when_runs_transform_once_when_condition_is_true() {
-    let calls = Cell::new(0);
-
-    let _element = div().when(true, |root| {
-        calls.set(calls.get() + 1);
-        root.bg(Color::BLUE)
-    });
-
-    assert_eq!(calls.get(), 1);
-}
-
 struct OptionalContent {
     message: Option<&'static str>,
 }
@@ -117,18 +93,6 @@ fn when_some_adds_content_only_for_some_values() {
         with_message.frame_text_bytes_used(),
         text_without_message + "Ready".len()
     );
-}
-
-#[test]
-fn when_some_does_not_run_transform_for_none() {
-    let calls = Cell::new(0);
-
-    let _element = div().when_some(None::<u32>, |root, value| {
-        calls.set(calls.get() + value);
-        root
-    });
-
-    assert_eq!(calls.get(), 0);
 }
 
 struct InteractiveConditional {

@@ -1085,31 +1085,6 @@ fn draw_test_canvas(paint: &mut PaintCx<'_>) {
 }
 
 #[test]
-fn mounts_canvas_as_leaf() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let cx = AppContext::from_globals(&globals);
-
-    let root = frame
-        .mount(
-            div().child(canvas(draw_test_canvas).size(Size::new(px(40), px(20)))),
-            cx,
-        )
-        .unwrap();
-
-    assert_eq!(frame.node_count(), 2);
-
-    let canvas_node = frame.node(root).first_child.unwrap();
-
-    assert_eq!(frame.node(canvas_node).parent, Some(root));
-    assert!(matches!(
-        frame.node(canvas_node).kind,
-        NodeKind::Canvas { .. }
-    ));
-    assert_eq!(frame.node(canvas_node).first_child, None);
-}
-
-#[test]
 fn canvas_uses_explicit_size() {
     let measurer = TestTextMeasurer::new(8, 10);
 

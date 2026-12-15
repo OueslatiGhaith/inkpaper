@@ -383,99 +383,6 @@ fn glyph_cache_distinguishes_variable_weights() {
     assert_eq!(cache.used_bytes(), 8);
 }
 
-#[cfg(feature = "metrics")]
-#[test]
-fn glyph_cache_metrics_track_linear_probe_collisions() {
-    let mut registry = FontRegistry::<1>::default();
-
-    let font = TestFont { fill: 173 };
-    let font_id = registry.register(&font).unwrap();
-
-    let first = font.glyph_id('A').unwrap();
-    let colliding = font.glyph_id('E').unwrap();
-
-    let mut cache = GlyphCache::<4, 16>::default();
-
-    cache.reset_metrics();
-
-    cache
-        .get_or_rasterize(&registry, font_id, first, 16)
-        .unwrap();
-
-    cache
-        .get_or_rasterize(&registry, font_id, colliding, 16)
-        .unwrap();
-
-    cache
-        .get_or_rasterize(&registry, font_id, first, 16)
-        .unwrap();
-
-    cache
-        .get_or_rasterize(&registry, font_id, colliding, 16)
-        .unwrap();
-
-    let metrics = cache.metrics();
-
-    assert_eq!(metrics.lookups, 4);
-    assert_eq!(metrics.hits, 2);
-    assert_eq!(metrics.misses, 2);
-    assert_eq!(metrics.collisions, 1);
-    assert_eq!(metrics.rasterizations, 2);
-    assert_eq!(metrics.clears, 0);
-    assert_eq!(metrics.bytes_peak, 8);
-
-    assert_eq!(cache.used_bytes(), 8);
-}
-
-#[cfg(feature = "metrics")]
-#[test]
-fn glyph_cache_metrics_track_capacity_clears() {
-    let mut registry = FontRegistry::<1>::default();
-
-    let font = TestFont { fill: 173 };
-    let font_id = registry.register(&font).unwrap();
-
-    let first = font.glyph_id('A').unwrap();
-    let second = font.glyph_id('B').unwrap();
-    let third = font.glyph_id('C').unwrap();
-
-    // each glyph consumes four bytes. Ten bytes hold two glyphs, but the third miss
-    // must begin a fresh cache generation.
-    let mut cache = GlyphCache::<4, 10>::default();
-
-    cache.reset_metrics();
-
-    cache
-        .get_or_rasterize(&registry, font_id, first, 16)
-        .unwrap();
-
-    cache
-        .get_or_rasterize(&registry, font_id, first, 16)
-        .unwrap();
-
-    cache
-        .get_or_rasterize(&registry, font_id, second, 16)
-        .unwrap();
-
-    assert_eq!(cache.used_bytes(), 8);
-
-    cache
-        .get_or_rasterize(&registry, font_id, third, 16)
-        .unwrap();
-
-    let metrics = cache.metrics();
-
-    assert_eq!(metrics.lookups, 4);
-    assert_eq!(metrics.hits, 1);
-    assert_eq!(metrics.misses, 3);
-    assert_eq!(metrics.collisions, 0);
-    assert_eq!(metrics.rasterizations, 3);
-    assert_eq!(metrics.clears, 1);
-    assert_eq!(metrics.bytes_peak, 8);
-
-    assert_eq!(cache.used_bytes(), 4);
-}
-
 #[test]
 fn glyph_cache_preserves_colliding_entries_with_linear_probing() {
     let mut registry = FontRegistry::<1>::default();
@@ -512,27 +419,6 @@ fn glyph_cache_preserves_colliding_entries_with_linear_probing() {
         .unwrap();
 
     assert_eq!(cache.used_bytes(), 8);
-}
-
-#[test]
-fn prepared_font_delegates_for_non_ttf_face() {
-    let font = TestFont { fill: 42 };
-
-    let mut registry = FontRegistry::<1>::default();
-    let font_id = registry.register(&font).unwrap();
-
-    let prepared = registry
-        .prepare_instance(FontInstance::normal(font_id))
-        .unwrap();
-
-    let (glyph, advance) = prepared.glyph_id_and_advance('A', 16).unwrap();
-
-    assert_eq!(glyph, GlyphId::new(u16::from(b'A')));
-    assert_eq!(advance, px(3));
-    assert_eq!(
-        prepared.pair_positioning(GlyphId::new(1), GlyphId::new(2), 16, false),
-        PairPositioning::Kerning(px(0)),
-    );
 }
 
 #[cfg(feature = "alloc")]

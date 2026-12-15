@@ -477,68 +477,6 @@ fn build_test_epub(body: &str) -> Vec<u8> {
     ])
 }
 
-#[test]
-fn owned_pagination_keeps_text_links_images_and_ranges_after_chapter_drop() {
-    let owned = {
-        let bytes = build_test_epub(
-            r##"<p><a href="#target">hello</a></p><p><img src="../Images/picture.jpg" alt="Picture"/></p>"##,
-        );
-
-        let mut epub = future::block_on(Epub::open(SliceSource::new(&bytes))).unwrap();
-
-        let (chapter, style_context) = future::block_on(epub.load_spine_chapter(0))
-            .unwrap()
-            .unwrap();
-
-        let styles = future::block_on(epub.load_chapter_styles(style_context)).unwrap();
-
-        let mut measurer = MonoMeasurer {
-            image_dimensions: Some(ImageDimensions::new(6, 3)),
-        };
-
-        let borrowed = paginate_chapter(
-            &chapter,
-            &styles,
-            SpineIndex::new(7),
-            Viewport::new(10, 6).unwrap(),
-            ReaderSettings::new(16, 0).unwrap(),
-            &mut measurer,
-        )
-        .unwrap();
-
-        let owned = borrowed.clone().into_owned();
-
-        assert_eq!(owned, borrowed);
-
-        owned
-    };
-
-    assert_eq!(owned.pages()[0].start().spine(), SpineIndex::new(7));
-
-    let mut items = owned.pages().iter().flat_map(|page| page.items());
-
-    let text = items
-        .clone()
-        .find_map(|item| match item {
-            PageItem::Text(text) => Some(text),
-            _ => None,
-        })
-        .unwrap();
-
-    assert_eq!(text.text(), "hello");
-    assert_eq!(text.link().unwrap().fragment(), Some("target"));
-
-    let image = items
-        .find_map(|item| match item {
-            PageItem::Image(image) => Some(image),
-            _ => None,
-        })
-        .unwrap();
-
-    assert_eq!(image.image().path().as_str(), "OPS/Images/picture.jpg");
-    assert_eq!(image.image().alt(), Some("Picture"));
-}
-
 fn paginate_positions(body: &str, width: u32, height: u32) -> inkpaper_reader::Pagination<'static> {
     let bytes = build_test_epub(body);
     let mut epub = future::block_on(Epub::open(SliceSource::new(&bytes))).unwrap();

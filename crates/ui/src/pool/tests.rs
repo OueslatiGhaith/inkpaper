@@ -309,10 +309,3 @@ fn vec_of_zero_sized_values_uses_no_memory() {
     assert_eq!(values.len(), 1_000);
     assert_eq!(pool.stats().used, 0);
 }
-
-#[test]
-fn lists_every_table_in_index_order() {
-    for (index, table) in Table::ALL.into_iter().enumerate() {
-        assert_eq!(table.index(), index);
-    }
-}

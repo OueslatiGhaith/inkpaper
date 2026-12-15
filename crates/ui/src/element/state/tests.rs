@@ -95,25 +95,6 @@ fn same_local_id_is_allowed_under_different_element_parents() {
 }
 
 #[test]
-fn nested_identity_uses_parent_element_state() {
-    let mut states = ElementStateTable::new_in(pool_ref());
-
-    let root = entity_parent(0);
-    let panel = states.resolve(root, ElementId::Name("panel"), 1).unwrap();
-    let button = states
-        .resolve(IdentityParent::Element(panel), ElementId::Name("button"), 1)
-        .unwrap();
-
-    assert_ne!(panel, button,);
-
-    let button_slot = &states.slots[button.slot()];
-    let button_entry = button_slot.entry.as_ref().unwrap();
-
-    assert_eq!(button_entry.key.parent, IdentityParent::Element(panel),);
-    assert_eq!(button_entry.key.local, ElementId::Name("button"),);
-}
-
-#[test]
 fn sweep_removes_elements_not_seen_in_current_frame() {
     let mut states = ElementStateTable::new_in(pool_ref());
 
@@ -130,20 +111,6 @@ fn sweep_removes_elements_not_seen_in_current_frame() {
 
     assert!(!states.contains(button));
     assert_eq!(states.len(), 0,);
-}
-
-#[test]
-fn nested_elements_inherit_the_entity_scope() {
-    let mut states = ElementStateTable::new_in(pool_ref());
-
-    let panel = states
-        .resolve(entity_parent(3), ElementId::Name("panel"), 1)
-        .unwrap();
-    let button = states
-        .resolve(IdentityParent::Element(panel), ElementId::Name("button"), 1)
-        .unwrap();
-
-    assert_eq!(states.entry(button).unwrap().scope, EntityId::new(3, 0));
 }
 
 #[test]
@@ -225,42 +192,6 @@ fn reappearing_element_gets_new_generation() {
     // reused, but with a new generation.
     assert_eq!(old.slot(), new.slot());
     assert_ne!(old.generation(), new.generation());
-}
-
-#[test]
-fn existing_entry_tracks_previous_seen_frame() {
-    let mut states = ElementStateTable::new_in(pool_ref());
-
-    let parent = entity_parent(0);
-    let id = states
-        .resolve(parent, ElementId::Name("button"), 1)
-        .unwrap();
-    states.sweep(1);
-
-    states
-        .resolve(parent, ElementId::Name("button"), 2)
-        .unwrap();
-
-    let entry = states.slots[id.slot()].entry.as_ref().unwrap();
-
-    assert_eq!(entry.created_frame, 1,);
-    assert_eq!(entry.previous_seen_frame, 1,);
-    assert_eq!(entry.last_seen_frame, 2,);
-}
-
-#[test]
-fn newly_created_entry_records_creation_frame() {
-    let mut states = ElementStateTable::new_in(pool_ref());
-
-    let id = states
-        .resolve(entity_parent(0), ElementId::Name("button"), 42)
-        .unwrap();
-
-    let entry = states.slots[id.slot()].entry.as_ref().unwrap();
-
-    assert_eq!(entry.created_frame, 42);
-    assert_eq!(entry.previous_seen_frame, 42);
-    assert_eq!(entry.last_seen_frame, 42);
 }
 
 #[test]

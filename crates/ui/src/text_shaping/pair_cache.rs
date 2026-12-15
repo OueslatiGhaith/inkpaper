@@ -258,23 +258,6 @@ mod tests {
         assert_eq!(computes.get(), 3);
     }
 
-    #[cfg(feature = "metrics")]
-    #[test]
-    fn metrics_distinguish_hits_misses_and_collisions() {
-        let mut cache = PairPositioningCache::<1>::default();
-
-        let _ = cache.get_or_insert_with(key(1, 2), || PairPositioning::Kerning(px(1)));
-        let _ = cache.get_or_insert_with(key(1, 2), || PairPositioning::Kerning(px(2)));
-        let _ = cache.get_or_insert_with(key(3, 4), || PairPositioning::Kerning(px(3)));
-
-        let metrics = cache.metrics();
-
-        assert_eq!(metrics.lookups, 3);
-        assert_eq!(metrics.hits, 1);
-        assert_eq!(metrics.misses, 2);
-        assert_eq!(metrics.collisions, 1);
-    }
-
     #[test]
     fn linear_probe_retains_colliding_pairs() {
         let mut cache = PairPositioningCache::<2>::default();

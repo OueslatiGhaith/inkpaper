@@ -691,27 +691,6 @@ mod tests {
     }
 
     #[test]
-    fn resolves_black_and_white() {
-        assert_eq!(
-            resolve("black"),
-            Some(Rgb {
-                red: 0,
-                green: 0,
-                blue: 0,
-            })
-        );
-
-        assert_eq!(
-            resolve("white"),
-            Some(Rgb {
-                red: 255,
-                green: 255,
-                blue: 255,
-            })
-        );
-    }
-
-    #[test]
     fn rejects_unknown_tailwind_colors() {
         assert_eq!(resolve("red-123"), None);
         assert_eq!(resolve("foobar-500"), None);

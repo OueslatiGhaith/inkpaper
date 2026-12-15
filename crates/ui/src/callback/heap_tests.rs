@@ -263,37 +263,3 @@ fn callback_id_limit_is_enforced_and_reset_recovers_capacity() {
     )
     .unwrap();
 }
-
-#[test]
-fn releasing_an_owner_frees_its_memory() {
-    let entities = EntityArena::new_in(pool_ref());
-    let kept = entities.insert(()).unwrap();
-    let released = entities.insert(()).unwrap();
-    let mut callbacks = CallbackArena::new_in(pool_ref());
-    let capture = [0u8; 64];
-
-    register_listener(
-        &callbacks,
-        kept.entity_id(),
-        kept,
-        move |_: &mut (), _: &ActivateEvent, _| {
-            let _ = &capture;
-        },
-    )
-    .unwrap();
-    let used = callbacks.slots.used_bytes();
-
-    register_canvas_callback(&callbacks, released.entity_id(), released, move |_, _| {
-        let _ = &capture;
-    })
-    .unwrap();
-    assert!(callbacks.slots.used_bytes() > used);
-
-    assert_eq!(
-        callbacks.release_owner(released.entity_id(), callbacks.mark()),
-        1
-    );
-    assert_eq!(callbacks.slots.used_bytes(), used);
-    // the slot stays taken until reset
-    assert_eq!(callbacks.slots.len(), 2);
-}

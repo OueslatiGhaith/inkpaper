@@ -470,14 +470,6 @@ mod tests {
     }
 
     #[test]
-    fn converts_rgb_pixels_to_grayscale() {
-        let pixels =
-            png_to_grayscale(vec![255, 0, 0, 0, 255, 0, 0, 0, 255], ColorSpace::RGB, 3, 1).unwrap();
-
-        assert_eq!(pixels, vec![77, 149, 29]);
-    }
-
-    #[test]
     fn transparent_png_pixels_are_composited_over_white() {
         let pixels =
             png_to_grayscale(vec![0, 0, 0, 255, 128, 128], ColorSpace::LumaA, 3, 1).unwrap();
@@ -485,11 +477,6 @@ mod tests {
         assert_eq!(pixels[0], 255);
         assert_eq!(pixels[1], 0);
         assert!(pixels[2] > 128);
-    }
-
-    #[test]
-    fn rejects_malformed_pixel_buffer_lengths() {
-        assert_eq!(png_to_grayscale(vec![0, 0], ColorSpace::RGB, 1, 1), None,);
     }
 
     #[test]

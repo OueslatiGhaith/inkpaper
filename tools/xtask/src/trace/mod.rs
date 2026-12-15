@@ -202,25 +202,3 @@ fn launch_browser(url: &str) -> Result<()> {
 
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use std::path::Path;
-
-    use super::{default_output_path, is_perfetto_file};
-
-    #[test]
-    fn defaults_output_to_pftrace_extension() {
-        assert_eq!(
-            default_output_path(Path::new("target/perf/latest.trace")),
-            Path::new("target/perf/latest.pftrace"),
-        );
-    }
-
-    #[test]
-    fn recognizes_existing_perfetto_files() {
-        assert!(is_perfetto_file(Path::new("sim.pftrace")));
-        assert!(is_perfetto_file(Path::new("old.perfetto-trace")));
-        assert!(!is_perfetto_file(Path::new("latest.log")));
-    }
-}

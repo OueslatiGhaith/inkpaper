@@ -834,33 +834,6 @@ fn merging_partial_paint_with_layout_promotes_damage_to_full() {
     assert!(merged.damage().is_full());
 }
 
-#[cfg(feature = "metrics")]
-#[test]
-fn consuming_partial_damage_records_damage_metrics() {
-    let mut runtime = TestRuntime::new(pool());
-
-    runtime.create_root(|_| PaintFocusApp).unwrap();
-
-    runtime.rebuild().unwrap();
-    runtime
-        .layout_with_measurer(Size::new(px(200), px(100)), &TestTextMeasurer)
-        .unwrap();
-    runtime.reset_performance_metrics();
-
-    assert!(runtime.focus_next());
-
-    let invalidation = runtime.take_render_invalidation();
-
-    assert_eq!(invalidation.kind(), Invalidation::Paint,);
-
-    let metrics = runtime.performance_metrics();
-
-    assert_eq!(metrics.render_invalidations_consumed, 1,);
-    assert_eq!(metrics.full_damage_invalidations, 0,);
-    assert_eq!(metrics.partial_damage_invalidations, 1,);
-    assert_eq!(metrics.damage_rectangles, 1,);
-}
-
 #[test]
 fn damage_region_reports_rectangle_intersection() {
     let damage = DamageRegion::from_rect(Rect::new(

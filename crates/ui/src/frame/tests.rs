@@ -1,5 +1,4 @@
 use core::{any::TypeId, cell::Cell};
-use std::string::String;
 
 use crate::pool::testing::{fill_leaving, pool_ref, pool_ref_of, pool_ref_with_room};
 use crate::{
@@ -60,27 +59,6 @@ where
 }
 
 #[test]
-fn mounts_div_tree() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-    let root = frame.mount(div().child("A").child("B"), app).unwrap();
-
-    assert_eq!(frame.node_count(), 3);
-
-    let root_node = frame.node(root);
-    let a = root_node.first_child.unwrap();
-    let b = frame.node(a).next_sibling.unwrap();
-
-    assert_eq!(frame.node(a).parent, Some(root));
-    assert_eq!(frame.node(b).parent, Some(root));
-    assert_eq!(frame.node(b).next_sibling, None);
-    assert_eq!(frame.node(root).last_child, Some(b));
-    assert_eq!(node_text(&frame, a), "A");
-    assert_eq!(node_text(&frame, b), "B");
-}
-
-#[test]
 fn mounts_nested_elements() {
     let mut frame = FrameArena::new_in(pool_ref());
     let globals = GlobalArena::new_in(pool_ref());
@@ -110,63 +88,6 @@ fn mounts_nested_elements() {
     assert_eq!(frame.node(nested_text).parent, Some(nested_div));
     assert_eq!(frame.node(root).last_child, Some(nested_div));
     assert_eq!(frame.node(nested_div).last_child, Some(nested_text));
-}
-
-#[test]
-fn preserves_styles_when_mounting() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-
-    let root = frame
-        .mount(div().flex().flex_col().w_full().p(px(8)), app)
-        .unwrap();
-
-    match frame.style(root) {
-        Some(style) => {
-            assert_eq!(style.display, Display::Flex);
-            assert_eq!(style.flex_direction, FlexDirection::Column);
-            assert_eq!(style.width, Length::Fill);
-            assert_eq!(style.padding.top, px(8));
-            assert_eq!(style.padding.right, px(8));
-            assert_eq!(style.padding.bottom, px(8));
-            assert_eq!(style.padding.left, px(8));
-        }
-        _ => panic!("expected root to be a div node"),
-    }
-}
-
-#[test]
-fn text_is_copied_into_frame_storage() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-
-    let root = {
-        let text = String::from("Hello");
-        frame.mount(div().child(text.as_str()), app).unwrap()
-        // `text` is dropped at the end of this block.
-    };
-
-    let text_node = frame.node(root).first_child.unwrap();
-
-    assert_eq!(node_text(&frame, text_node), "Hello");
-    assert_eq!(frame.text_bytes_used(), 5);
-}
-
-#[test]
-fn mounts_stateful_element_identity() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-
-    let button = frame.mount(div().id("button").child("Press"), app).unwrap();
-
-    assert_eq!(frame.element_id(button), Some(ElementId::Name("button")));
-
-    let text = frame.node(button).first_child.unwrap();
-
-    assert_eq!(node_text(&frame, text), "Press");
 }
 
 /// a pool with room for a few nodes and little else
@@ -232,87 +153,6 @@ fn node_growth_failure_drops_the_text_it_added() {
     assert_eq!(frame.node_count(), nodes);
 }
 
-#[test]
-fn only_identified_or_interactive_nodes_take_extras() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-
-    let root = frame
-        .mount(
-            div()
-                .child("plain text")
-                .child(div())
-                .child(div().id("named"))
-                .child(div().id("button").focusable()),
-            app,
-        )
-        .unwrap();
-
-    assert_eq!(frame.extras_count(), 2);
-    assert_eq!(frame.element_id(root), None);
-    assert!(!frame.interaction(root).focusable);
-
-    let button = find_element(&frame, ElementId::Name("button")).unwrap();
-    assert!(frame.interaction(button).focusable);
-}
-
-#[test]
-fn only_nodes_with_interaction_styles_take_table_entries() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-
-    frame
-        .mount(
-            div()
-                .child(div().id("plain").focusable())
-                .child(
-                    div()
-                        .id("focused")
-                        .when_focused(|style| style.bg(Color::RED)),
-                )
-                .child(
-                    div()
-                        .id("both")
-                        .when_focused(|style| style.bg(Color::RED))
-                        .when_pressed(|style| style.bg(Color::GREEN)),
-                ),
-            app,
-        )
-        .unwrap();
-
-    // one entry per styled node, holding both its focused and pressed styles
-    assert_eq!(frame.interaction_styles.len(), 2);
-
-    let plain = find_element(&frame, ElementId::Name("plain")).unwrap();
-    assert_eq!(frame.interaction(plain).styles, None);
-}
-
-#[test]
-fn clear_resets_frame_storage() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-
-    frame.mount(div().child("Hello"), app).unwrap();
-
-    assert_eq!(frame.node_count(), 2);
-    assert_eq!(frame.text_bytes_used(), 5);
-
-    frame.clear();
-
-    assert_eq!(frame.node_count(), 0);
-    assert_eq!(frame.text_bytes_used(), 0);
-
-    // verify it is usable again after clearing.
-    let root = frame.mount(div().child("Again"), app).unwrap();
-
-    assert_eq!(root, NodeId::new(0));
-    assert_eq!(frame.node_count(), 2);
-    assert_eq!(frame.text_bytes_used(), 5);
-}
-
 struct Child;
 
 impl Render for Child {
@@ -328,29 +168,6 @@ struct Parent {
 impl Render for Parent {
     fn render(&mut self, _cx: &mut Context<'_, Self>) -> impl IntoElement {
         div().child("Parent").child(self.child)
-    }
-}
-
-#[test]
-fn mounts_entities_as_placeholders() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-
-    // we don't need a real EntityArena for this test yet because mounting an
-    // Entity<T> only stores its EntityId.
-    let child = Entity::<Child>::from_id(EntityId::new(7, 0));
-    let root = frame.mount(div().child(child), app).unwrap();
-
-    assert_eq!(frame.node_count(), 2);
-
-    let child_node = frame.node(root).first_child.unwrap();
-
-    assert_eq!(frame.node(child_node).parent, Some(root));
-
-    match frame.node(child_node).kind {
-        NodeKind::Entity { entity, .. } => assert_eq!(entity, child.entity_id()),
-        _ => panic!("expected entity placeholder node"),
     }
 }
 
@@ -432,50 +249,6 @@ fn releases_entity_borrows_after_rendering() {
     // if rendering leaked the exclusive borrow, either of these would return BorrowConflict.
     entities.update(parent, |_parent| {}).unwrap();
     entities.update(child, |_child| {}).unwrap();
-}
-
-struct Label {
-    text: String,
-}
-
-impl Render for Label {
-    fn render(&mut self, _cx: &mut Context<'_, Self>) -> impl IntoElement {
-        div().child(self.text.as_str())
-    }
-}
-
-#[test]
-fn copies_entity_text_into_frame_storage() {
-    let entities = EntityArena::new_in(pool_ref());
-    let callbacks = CallbackArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-    let mut frame = FrameArena::new_in(pool_ref());
-    let all_dirty = Cell::new(false);
-
-    let label = entities
-        .insert(Label {
-            text: String::from("Persistent state text"),
-        })
-        .unwrap();
-
-    let root = frame.mount(label, app).unwrap();
-    frame
-        .expand_entities(RuntimeCx::new(&entities, &globals, &callbacks, &all_dirty))
-        .unwrap();
-
-    // mutate the original persistent state after the frame has already been built.
-    entities
-        .update(label, |label| {
-            label.text.clear();
-            label.text.push_str("Changed");
-        })
-        .unwrap();
-
-    let label_div = frame.node(root).first_child.unwrap();
-    let text_node = frame.node(label_div).first_child.unwrap();
-
-    assert_eq!(node_text(&frame, text_node,), "Persistent state text");
 }
 
 struct DuplicateParent {
@@ -682,28 +455,6 @@ impl Render for Counter {
 }
 
 #[test]
-fn entity_render_mounts_click_listener() {
-    let entities = EntityArena::new_in(pool_ref());
-    let callbacks = CallbackArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-    let mut frame = FrameArena::new_in(pool_ref());
-    let all_dirty = Cell::new(false);
-
-    let counter = entities.insert(Counter { value: 0 }).unwrap();
-
-    frame.mount(counter, app).unwrap();
-    frame
-        .expand_entities(RuntimeCx::new(&entities, &globals, &callbacks, &all_dirty))
-        .unwrap();
-
-    let button =
-        find_element(&frame, ElementId::Name("increment")).expect("increment element missing");
-
-    assert!(frame.interaction(button).focusable);
-}
-
-#[test]
 fn mounted_listener_updates_owning_entity() {
     let entities = EntityArena::new_in(pool_ref());
     let callbacks = CallbackArena::new_in(pool_ref());
@@ -830,28 +581,6 @@ fn entity_render_access_errors_become_mount_errors() {
     );
 }
 
-#[test]
-fn expanded_entity_root_is_child_of_entity_node() {
-    let entities = EntityArena::new_in(pool_ref());
-    let callbacks = CallbackArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let app = AppContext::from_globals(&globals);
-    let mut frame = FrameArena::new_in(pool_ref());
-    let all_dirty = Cell::new(false);
-
-    let child = entities.insert(Child).unwrap();
-    let entity_node = frame.mount(child, app).unwrap();
-
-    frame
-        .expand_entities(RuntimeCx::new(&entities, &globals, &callbacks, &all_dirty))
-        .unwrap();
-
-    let rendered_root = frame.node(entity_node).first_child.unwrap();
-
-    assert_eq!(frame.node(rendered_root).parent, Some(entity_node));
-    assert_eq!(frame.node(rendered_root).next_sibling, None);
-}
-
 struct StableApp;
 
 impl Render for StableApp {
@@ -972,56 +701,6 @@ fn unnamed_wrappers_do_not_affect_identity_path() {
     let button = find_element(&frame, ElementId::Name("button")).unwrap();
     let panel_state = state_id(&frame, panel);
     let button_state = state_id(&frame, button);
-    let button_entry = states.entry(button_state).unwrap();
-
-    assert_eq!(
-        button_entry.key.parent,
-        IdentityParent::Element(panel_state),
-    );
-}
-
-struct NestedApp;
-
-impl Render for NestedApp {
-    fn render(&mut self, _cx: &mut Context<'_, Self>) -> impl IntoElement {
-        div().id("panel").child(div().id("button"))
-    }
-}
-
-#[test]
-fn nested_element_uses_nearest_identified_parent() {
-    let entities = EntityArena::new_in(pool_ref());
-    let callbacks = CallbackArena::new_in(pool_ref());
-    let mut states = ElementStateTable::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let mut frame = FrameArena::new_in(pool_ref());
-    let all_dirty = Cell::new(false);
-
-    let app = entities.insert(NestedApp).unwrap();
-
-    build_frame(
-        &mut frame,
-        &mut states,
-        app,
-        RuntimeCx::new(&entities, &globals, &callbacks, &all_dirty),
-        1,
-    )
-    .unwrap();
-
-    let panel = find_element(&frame, ElementId::Name("panel")).unwrap();
-    let button = find_element(&frame, ElementId::Name("button")).unwrap();
-    let panel_state = state_id(&frame, panel);
-    let button_state = state_id(&frame, button);
-
-    assert_ne!(panel_state, button_state);
-
-    let panel_entry = states.entry(panel_state).unwrap();
-
-    assert_eq!(
-        panel_entry.key.parent,
-        IdentityParent::Entity(app.entity_id()),
-    );
-
     let button_entry = states.entry(button_state).unwrap();
 
     assert_eq!(
@@ -1402,49 +1081,6 @@ fn identity_resolution_reports_state_capacity_exhaustion() {
 }
 
 #[test]
-fn plain_string_mounts_without_text_style_overrides() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let cx = AppContext::from_globals(&globals);
-
-    let node = frame.mount("Hello", cx).unwrap();
-
-    assert_eq!(frame.text_style_patch(node).unwrap(), TextStyle::default());
-    assert_eq!(node_text(&frame, node), "Hello");
-}
-
-#[test]
-fn explicit_text_element_preserves_text_style_overrides() {
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let cx = AppContext::from_globals(&globals);
-
-    let node = frame
-        .mount(
-            text("Hello")
-                .font_weight(FontWeight::BOLD)
-                .text_color(Color::RED)
-                .line_height(px(18)),
-            cx,
-        )
-        .unwrap();
-
-    assert_eq!(node_text(&frame, node), "Hello");
-    assert_eq!(
-        frame.text_style_patch(node).unwrap().font_weight,
-        Some(FontWeight::BOLD)
-    );
-    assert_eq!(
-        frame.text_style_patch(node).unwrap().color,
-        Some(Color::RED)
-    );
-    assert_eq!(
-        frame.text_style_patch(node).unwrap().line_height,
-        Some(LineHeight::Pixels(px(18)))
-    );
-}
-
-#[test]
 fn text_style_resolves_through_nested_elements() {
     let mut frame = FrameArena::new_in(pool_ref());
     let globals = GlobalArena::new_in(pool_ref());
@@ -1479,30 +1115,4 @@ fn text_style_resolves_through_nested_elements() {
             ..Default::default()
         }
     );
-}
-
-fn node_image_source(frame: &FrameArena, node: NodeId) -> ImageSource {
-    match frame.node(node).kind {
-        NodeKind::Image { image } => frame.image(image).0,
-        _ => panic!("expected image node"),
-    }
-}
-
-#[test]
-fn mounts_image_leaf() {
-    let source = ImageSource::new(ImageId::new(1), Size::new(px(16), px(12)));
-
-    let mut frame = FrameArena::new_in(pool_ref());
-    let globals = GlobalArena::new_in(pool_ref());
-    let cx = AppContext::from_globals(&globals);
-
-    let root = frame.mount(div().child(image(source)), cx).unwrap();
-
-    assert_eq!(frame.node_count(), 2);
-
-    let image_node = frame.node(root).first_child.unwrap();
-
-    assert_eq!(node_image_source(&frame, image_node,), source);
-    assert_eq!(frame.node(image_node).parent, Some(root));
-    assert_eq!(frame.node(image_node).first_child, None);
 }

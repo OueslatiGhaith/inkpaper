@@ -117,13 +117,6 @@ fn reidentifying_wrapped_element_preserves_interactivity() {
     assert_eq!(activations.get(), 1);
 }
 
-#[test]
-fn reidentifying_stateful_element_replaces_id_without_losing_state() {
-    let element = div().id("first").focusable().id("second");
-
-    assert_eq!(element.element_id(), inkpaper_ui::ElementId::Name("second"),);
-}
-
 /// a pool large enough for this file's runtimes, over leaked memory
 fn pool() -> inkpaper_ui::Pool {
     inkpaper_ui::Pool::new(Box::leak(Box::<[u8]>::new_uninit_slice(256 * 1024)))

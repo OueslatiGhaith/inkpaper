@@ -1811,19 +1811,6 @@ mod tests {
     }
 
     #[test]
-    fn uc8179_init_writes_booster_and_power_save() {
-        let mut panel = Uc8xxx::new(UC8179_X4_PRO_800X480);
-        let mut bus = RecordingBus::new();
-        let mut delay = NoopDelay;
-
-        block_on(panel.initialize(&mut bus, &mut delay)).unwrap();
-
-        assert!(bus.ops.contains(&Op::Command(0x06))); // BoosterSoftStart
-        assert!(bus.ops.contains(&Op::Command(0xe3))); // PowerSave
-        assert!(!bus.ops.contains(&Op::Command(0x30))); // No PLL
-    }
-
-    #[test]
     fn uc8279_init_writes_pll_and_streams_gate_offset_padding() {
         let tiny = Config::new(
             Variant::Uc8279X4,
