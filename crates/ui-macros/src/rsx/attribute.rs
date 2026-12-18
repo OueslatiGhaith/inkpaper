@@ -1,6 +1,6 @@
 use proc_macro2::Span;
-use rstml::node::{KeyedAttribute, NodeAttribute};
-use syn::{Expr, Ident, Lit, Stmt};
+use rstml::node::{KeyedAttribute, NodeAttribute, NodeBlock};
+use syn::{Expr, Ident, Lit, PathArguments, Stmt, spanned::Spanned};
 
 use crate::rsx::RsxElement;
 
@@ -45,9 +45,15 @@ pub(super) struct SvgAttributes<'a> {
     pub intrinsic: IntrinsicAttributes<'a>,
 }
 
+pub(super) enum ComponentPropValue<'a> {
+    Expr(&'a Expr),
+    BoolTrue(Span),
+    Shorthand(Ident),
+}
+
 pub(super) struct ComponentProp<'a> {
     pub name: Ident,
-    pub value: &'a Expr,
+    pub value: ComponentPropValue<'a>,
 }
 
 fn parse_event_attribute<'a>(
@@ -324,21 +330,31 @@ pub(super) fn parse_component_props<'a>(
     let mut props = Vec::new();
 
     for attribute in element.attributes() {
-        let NodeAttribute::Attribute(attribute) = attribute else {
-            return Err(syn::Error::new_spanned(
-                attribute,
-                "dynamic component attributes are not supported",
-            ));
+        let (ident, value) = match attribute {
+            NodeAttribute::Attribute(attribute) => {
+                let name = attribute.key.to_string();
+                let key_span = attribute.key.span();
+
+                let mut ident = syn::parse_str::<Ident>(&name).map_err(|error| {
+                    syn::Error::new_spanned(
+                        attribute,
+                        format!("invalid component prop name `{name}`: {error}"),
+                    )
+                })?;
+                ident.set_span(key_span);
+
+                let value = match attribute.value() {
+                    Some(value) => ComponentPropValue::Expr(unbrace_expr(value)),
+                    None => ComponentPropValue::BoolTrue(key_span),
+                };
+
+                (ident, value)
+            }
+            NodeAttribute::Block(block) => {
+                let ident = parse_shorthand_prop_ident(block)?;
+                (ident.clone(), ComponentPropValue::Shorthand(ident))
+            }
         };
-
-        let name = attribute.key.to_string();
-
-        let ident = syn::parse_str::<Ident>(&name).map_err(|error| {
-            syn::Error::new_spanned(
-                attribute,
-                format!("invalid component prop name `{name}`: {error}"),
-            )
-        })?;
 
         if props
             .iter()
@@ -346,24 +362,51 @@ pub(super) fn parse_component_props<'a>(
         {
             return Err(syn::Error::new_spanned(
                 attribute,
-                format!("duplicate component prop `{name}`"),
+                format!("duplicate component prop `{ident}`"),
             ));
         }
 
-        let Some(value) = attribute.value() else {
-            return Err(syn::Error::new_spanned(
-                attribute,
-                format!("component prop `{name}` requires a Rust expression"),
-            ));
-        };
-
-        props.push(ComponentProp {
-            name: ident,
-            value: unbrace_expr(value),
-        });
+        props.push(ComponentProp { name: ident, value });
     }
 
     Ok(props)
+}
+
+fn parse_shorthand_prop_ident(block: &NodeBlock) -> syn::Result<Ident> {
+    let Some(parsed) = block.try_block() else {
+        return Err(syn::Error::new_spanned(
+            block,
+            "component shorthand `{...}` requires a single identifier, e.g. `{title}`",
+        ));
+    };
+
+    let [Stmt::Expr(Expr::Path(path), None)] = parsed.stmts.as_slice() else {
+        return Err(syn::Error::new_spanned(
+            block,
+            "component shorthand `{...}` requires a single identifier, e.g. `{title}`",
+        ));
+    };
+
+    if path.qself.is_some()
+        || !path.attrs.is_empty()
+        || path.path.leading_colon.is_some()
+        || path.path.segments.len() != 1
+    {
+        return Err(syn::Error::new_spanned(
+            block,
+            "component shorthand `{...}` requires a single identifier, e.g. `{title}`",
+        ));
+    }
+
+    let segment = &path.path.segments[0];
+    if !matches!(segment.arguments, PathArguments::None) {
+        return Err(syn::Error::new_spanned(
+            block,
+            "component shorthand `{...}` requires a single identifier, e.g. `{title}`",
+        ));
+    }
+
+    Ok(segment.ident.clone())
 }
 
 fn parse_class_literal(attribute: &KeyedAttribute) -> syn::Result<(String, Span)> {

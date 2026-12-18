@@ -4,7 +4,7 @@ use syn::{Path, spanned::Spanned};
 
 use crate::rsx::RsxElement;
 
-use super::attribute::parse_component_props;
+use super::attribute::{ComponentPropValue, parse_component_props};
 
 pub(super) fn is_component_tag(name: &str) -> bool {
     let Ok(path) = syn::parse_str::<Path>(name) else {
@@ -37,7 +37,11 @@ pub(super) fn expand_component(
 
     for prop in props {
         let name = &prop.name;
-        let value = prop.value;
+        let value = match prop.value {
+            ComponentPropValue::Expr(expr) => quote! { #expr },
+            ComponentPropValue::BoolTrue(span) => quote_spanned! { span => true },
+            ComponentPropValue::Shorthand(ident) => quote! { #ident },
+        };
         builder = quote! { #builder.#name(#value) };
     }
 

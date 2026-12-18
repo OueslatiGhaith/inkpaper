@@ -284,6 +284,34 @@ fn rsx_supports_custom_components() {
     assert_into_element(tree);
 }
 
+#[component]
+struct ShorthandCard<'a> {
+    title: &'a str,
+    #[prop(default)]
+    selected: bool,
+    #[prop(default)]
+    chevron: bool,
+}
+
+impl RenderOnce for ShorthandCard<'_> {
+    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
+        let _ = (self.selected, self.chevron);
+        div().child(self.title)
+    }
+}
+
+#[test]
+fn rsx_supports_component_prop_shorthands() {
+    let title = "Settings";
+    let selected = true;
+
+    let tree = rsx! {
+        <ShorthandCard {title} {selected} chevron />
+    };
+
+    assert_into_element(tree);
+}
+
 #[test]
 fn rsx_supports_custom_components_as_children() {
     let title = "Continue reading";
