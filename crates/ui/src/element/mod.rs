@@ -195,14 +195,11 @@ where
 }
 
 #[doc(hidden)]
-pub fn mount_child<E>(parent: NodeId, child: E, cx: &mut MountCx<'_>) -> Result<(), MountError>
+pub fn mount_child<C>(parent: NodeId, child: C, cx: &mut MountCx<'_>) -> Result<(), MountError>
 where
-    E: IntoElement,
+    C: Children,
 {
-    let node = child.into_element().mount(cx)?;
-    cx.append_child(parent, node);
-
-    Ok(())
+    child.mount_children(parent, cx)
 }
 
 #[doc(hidden)]
@@ -221,6 +218,30 @@ pub fn identify_node(
 
 pub trait Children {
     fn mount_children(self, parent: NodeId, cx: &mut MountCx<'_>) -> Result<(), MountError>;
+}
+
+impl<E> Children for E
+where
+    E: IntoElement,
+{
+    fn mount_children(self, parent: NodeId, cx: &mut MountCx<'_>) -> Result<(), MountError> {
+        let child = self.into_element().mount(cx)?;
+        cx.append_child(parent, child);
+
+        Ok(())
+    }
+}
+
+impl<C> Children for Option<C>
+where
+    C: Children,
+{
+    fn mount_children(self, parent: NodeId, cx: &mut MountCx<'_>) -> Result<(), MountError> {
+        match self {
+            Some(children) => children.mount_children(parent, cx),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Children for NoChildren {

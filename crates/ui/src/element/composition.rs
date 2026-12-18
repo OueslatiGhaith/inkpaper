@@ -107,19 +107,6 @@ where
     }
 }
 
-impl<L, R> Children for Either<L, R>
-where
-    L: Children,
-    R: Children,
-{
-    fn mount_children(self, parent: NodeId, cx: &mut MountCx<'_>) -> Result<(), MountError> {
-        match self {
-            Either::Left(left) => left.mount_children(parent, cx),
-            Either::Right(right) => right.mount_children(parent, cx),
-        }
-    }
-}
-
 impl<L, R> ParentElement for Either<L, R>
 where
     L: ParentElement,

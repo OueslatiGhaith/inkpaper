@@ -597,7 +597,11 @@ where
     C: Children,
 {
     fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        div().p(px(2)).child_sequence(self.children)
+        rsx! {
+            <div class="p-2">
+                {self.children}
+            </div>
+        }
     }
 }
 
