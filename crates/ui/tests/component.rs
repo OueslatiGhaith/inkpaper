@@ -45,10 +45,7 @@ struct RootView;
 
 impl Render for RootView {
     fn render(&mut self, _: &mut Context<'_, Self>) -> impl IntoElement {
-        let greeting = Greeting::builder()
-            .subtitle("World")
-            .title("Hello")
-            .build();
+        let greeting = Greeting::builder().subtitle("World").title("Hello").build();
         let divider = Divider::builder().build();
 
         rsx! {
@@ -270,6 +267,84 @@ fn component_children_and_required_children_mount_in_rsx_and_builder() {
         .children(text("Child"))
         .build();
     let _ = card;
+}
+
+#[component]
+fn Hairline() -> impl IntoElement {
+    rsx! {
+        <div class="w-full h-[1px] bg-black" />
+    }
+}
+
+#[component]
+fn FnBadge(
+    title: &str,
+    #[prop(into)] subtitle: TextContent<'_>,
+    #[prop(default)] active: bool,
+    #[prop(optional)] hint: Option<&str>,
+) -> impl IntoElement {
+    let _ = active;
+    let hint = hint.map(|value| rsx! { <text>{value}</text> });
+
+    rsx! {
+        <div>
+            <text>{title}</text>
+            <text>{subtitle}</text>
+            {hint}
+        </div>
+    }
+}
+
+#[component]
+fn FnShell(#[children] children: impl Children) -> impl IntoElement {
+    rsx! {
+        <div class="p-2">
+            {children}
+        </div>
+    }
+}
+
+struct TestLabel(&'static str);
+
+impl Global for TestLabel {}
+
+#[component]
+fn FnWithCx(#[cx] cx: &AppContext<'_>) -> impl IntoElement {
+    let label = cx.try_global::<TestLabel>().map(|g| g.0).unwrap_or("None");
+
+    rsx! {
+        <text>{label}</text>
+    }
+}
+
+struct FnComponentHost;
+
+impl Render for FnComponentHost {
+    fn render(&mut self, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let local_subtitle = String::from("Sub");
+
+        rsx! {
+            <FnShell>
+                <FnBadge title="Main" subtitle={local_subtitle.as_str()} active hint="Tap" />
+                <Hairline />
+                <FnWithCx />
+                <FnShell />
+            </FnShell>
+        }
+    }
+}
+
+#[test]
+fn fn_components_work_with_lifetimes_props_children_and_cx() {
+    let mut runtime = TestRuntime::new(pool());
+    runtime.set_global(TestLabel("Global")).unwrap();
+    runtime.create_root(|_| FnComponentHost).unwrap();
+    runtime.rebuild().unwrap();
+
+    assert_eq!(
+        runtime.frame_text_bytes_used(),
+        "Main".len() + "Sub".len() + "Tap".len() + "Global".len()
+    );
 }
 
 /// a pool large enough for this file's runtimes, over leaked memory

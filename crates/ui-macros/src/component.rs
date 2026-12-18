@@ -1,8 +1,10 @@
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{
-    Expr, Field, Fields, GenericArgument, GenericParam, Ident, ItemStruct, PathArguments, Token,
-    Type, TypeParamBound, WhereClause, WherePredicate, parse::ParseStream,
+    Attribute, Expr, Field, Fields, FieldsNamed, FnArg, GenericArgument, GenericParam, Ident, Item,
+    ItemFn, ItemStruct, Lifetime, LifetimeParam, Pat, PathArguments, ReturnType, Token, Type,
+    TypeParam, TypeParamBound, Visibility, WhereClause, WherePredicate, parse::ParseStream,
+    punctuated::Punctuated,
 };
 
 enum PropDefault {
@@ -37,7 +39,350 @@ struct ComponentField<'a> {
 }
 
 pub(crate) fn expand_component(input: TokenStream) -> syn::Result<TokenStream> {
-    let mut component = syn::parse2::<ItemStruct>(input)?;
+    let item = syn::parse2::<Item>(input)?;
+
+    match item {
+        Item::Struct(component) => expand_struct_component(component),
+        Item::Fn(func) => expand_fn_component(func),
+        other => Err(syn::Error::new_spanned(
+            other,
+            "`#[component]` can only be applied to a struct or function",
+        )),
+    }
+}
+
+fn expand_fn_component(func: ItemFn) -> syn::Result<TokenStream> {
+    if let Some(asyncness) = &func.sig.asyncness {
+        return Err(syn::Error::new_spanned(
+            asyncness,
+            "`#[component]` functions cannot be `async`",
+        ));
+    }
+    if !matches!(func.sig.safety, syn::Safety::Default) {
+        return Err(syn::Error::new_spanned(
+            &func.sig.safety,
+            "`#[component]` functions cannot declare `unsafe` or `safe`",
+        ));
+    }
+    if let Some(constness) = &func.sig.constness {
+        return Err(syn::Error::new_spanned(
+            constness,
+            "`#[component]` functions cannot be `const`",
+        ));
+    }
+    if let Some(abi) = &func.sig.abi {
+        return Err(syn::Error::new_spanned(
+            abi,
+            "`#[component]` functions cannot declare an ABI",
+        ));
+    }
+    if let Some(variadic) = &func.sig.variadic {
+        return Err(syn::Error::new_spanned(
+            variadic,
+            "`#[component]` functions cannot be variadic",
+        ));
+    }
+
+    let ident = &func.sig.ident;
+    if !ident.to_string().chars().next().is_some_and(char::is_uppercase) {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "`#[component]` function names must start with an uppercase letter",
+        ));
+    }
+
+    let ret_ty = match &func.sig.output {
+        ReturnType::Type(_, ty) => ty.as_ref(),
+        ReturnType::Default => {
+            return Err(syn::Error::new_spanned(
+                &func.sig,
+                "`#[component]` function must return `impl IntoElement` (or a type implementing `IntoElement`)",
+            ));
+        }
+    };
+
+    let mut generated_lifetimes: Vec<Lifetime> = Vec::new();
+    let mut generated_type_params: Vec<TypeParam> = Vec::new();
+    let mut named_fields: Punctuated<Field, Token![,]> = Punctuated::new();
+    let mut bindings: Vec<TokenStream> = Vec::new();
+    let mut cx_param: Option<(Option<Token![mut]>, Ident, Type)> = None;
+
+    for input in func.sig.inputs {
+        let FnArg::Typed(mut pat_type) = input else {
+            return Err(syn::Error::new_spanned(
+                input,
+                "`#[component]` functions cannot take `self`",
+            ));
+        };
+
+        let has_cx = take_cx_attr(&mut pat_type.attrs)?;
+        let has_children = pat_type
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("children"));
+        let has_prop = pat_type
+            .attrs
+            .iter()
+            .any(|attr| attr.path().is_ident("prop"));
+
+        let Pat::Ident(pat_ident) = *pat_type.pat else {
+            return Err(syn::Error::new_spanned(
+                pat_type.pat,
+                "`#[component]` function parameters must be simple identifiers",
+            ));
+        };
+
+        if pat_ident.by_ref.is_some() || pat_ident.subpat.is_some() {
+            return Err(syn::Error::new_spanned(
+                pat_ident,
+                "`#[component]` function parameters must be simple identifiers",
+            ));
+        }
+
+        if has_cx {
+            if has_children || has_prop {
+                return Err(syn::Error::new_spanned(
+                    &pat_ident,
+                    "`#[cx]` cannot be combined with `#[prop(...)]` or `#[children]`",
+                ));
+            }
+            if cx_param.is_some() {
+                return Err(syn::Error::new_spanned(
+                    &pat_ident,
+                    "a `#[component]` function can have at most one `#[cx]` parameter",
+                ));
+            }
+
+            cx_param = Some((pat_ident.mutability, pat_ident.ident, *pat_type.ty));
+            continue;
+        }
+
+        let mut field_ty = *pat_type.ty;
+        if let Type::ImplTrait(impl_trait) = field_ty {
+            if !has_children {
+                return Err(syn::Error::new_spanned(
+                    impl_trait,
+                    "`impl Trait` is only supported on `#[children]` parameters; use `#[prop(into)]` for `Into<T>` conversions",
+                ));
+            }
+
+            let param_ident = format_ident!("__InkPaperChildrenParam");
+            let bounds = impl_trait.bounds;
+            generated_type_params.push(syn::parse_quote!(
+                #param_ident: #bounds = ::inkpaper_ui::NoChildren
+            ));
+            field_ty = syn::parse_quote!(#param_ident);
+        } else {
+            replace_elided_lifetimes(&mut field_ty, &mut generated_lifetimes);
+        }
+
+        let field_ident = pat_ident.ident;
+        let binding = if let Some(mutability) = pat_ident.mutability {
+            quote! { #mutability #field_ident }
+        } else {
+            quote! { #field_ident }
+        };
+        bindings.push(binding);
+
+        named_fields.push(Field {
+            attrs: pat_type.attrs,
+            vis: Visibility::Inherited,
+            modifiers: Default::default(),
+            ident: Some(field_ident),
+            colon_token: Some(Default::default()),
+            ty: field_ty,
+            default: None,
+        });
+    }
+
+    let mut struct_generics = func.sig.generics.clone();
+    if !generated_lifetimes.is_empty() {
+        let mut new_params: Punctuated<GenericParam, Token![,]> = Punctuated::new();
+        for param in struct_generics.params.iter() {
+            if matches!(param, GenericParam::Lifetime(_)) {
+                new_params.push(param.clone());
+            }
+        }
+        for lt in &generated_lifetimes {
+            new_params.push(GenericParam::Lifetime(LifetimeParam::new(lt.clone())));
+        }
+        for param in struct_generics.params.iter() {
+            if !matches!(param, GenericParam::Lifetime(_)) {
+                new_params.push(param.clone());
+            }
+        }
+        struct_generics.params = new_params;
+    }
+    for type_param in generated_type_params {
+        struct_generics.params.push(GenericParam::Type(type_param));
+    }
+
+    let (render_impl_generics, render_ty_generics, render_where_clause) =
+        struct_generics.split_for_impl();
+
+    let impl_attrs: Vec<&Attribute> = func
+        .attrs
+        .iter()
+        .filter(|attr| {
+            attr.path().is_ident("allow")
+                || attr.path().is_ident("expect")
+                || attr.path().is_ident("cfg")
+        })
+        .collect();
+
+    let (fields, semi_token) = if named_fields.is_empty() {
+        (Fields::Unit, Some(Default::default()))
+    } else {
+        (
+            Fields::Named(FieldsNamed {
+                brace_token: Default::default(),
+                named: named_fields,
+            }),
+            None,
+        )
+    };
+
+    let item_struct = ItemStruct {
+        attrs: func.attrs.clone(),
+        vis: func.vis.clone(),
+        struct_token: Default::default(),
+        ident: ident.clone(),
+        generics: struct_generics.clone(),
+        fields,
+        semi_token,
+    };
+
+    let expanded_struct = expand_struct_component(item_struct)?;
+
+    let cx_binding = match cx_param {
+        Some((mutability, cx_ident, cx_ty)) => quote! { #mutability #cx_ident: #cx_ty },
+        None => quote! { _: &::inkpaper_ui::AppContext<'_> },
+    };
+
+    let destructure = if bindings.is_empty() {
+        TokenStream::new()
+    } else {
+        quote! { let Self { #( #bindings, )* } = self; }
+    };
+
+    let stmts = &func.block.stmts;
+
+    Ok(quote! {
+        #expanded_struct
+
+        #( #impl_attrs )*
+        impl #render_impl_generics ::inkpaper_ui::RenderOnce for #ident #render_ty_generics
+        #render_where_clause
+        {
+            fn render(self, #cx_binding) -> #ret_ty {
+                #destructure
+                #( #stmts )*
+            }
+        }
+    })
+}
+
+fn take_cx_attr(attrs: &mut Vec<Attribute>) -> syn::Result<bool> {
+    let mut cx_attrs = Vec::new();
+
+    attrs.retain(|attr| {
+        if attr.path().is_ident("cx") {
+            cx_attrs.push(attr.clone());
+            false
+        } else {
+            true
+        }
+    });
+
+    if cx_attrs.is_empty() {
+        return Ok(false);
+    }
+
+    if cx_attrs.len() > 1 {
+        return Err(syn::Error::new_spanned(
+            &cx_attrs[1],
+            "duplicate `#[cx]` attribute",
+        ));
+    }
+
+    if !matches!(cx_attrs[0].meta, syn::Meta::Path(_)) {
+        return Err(syn::Error::new_spanned(
+            &cx_attrs[0],
+            "`#[cx]` does not take arguments",
+        ));
+    }
+
+    Ok(true)
+}
+
+fn next_elided_lifetime(lifetimes: &mut Vec<Lifetime>) -> Lifetime {
+    let name = format!("'__inkpaper_lt_{}", lifetimes.len());
+    let lifetime = Lifetime::new(&name, Span::call_site());
+    lifetimes.push(lifetime.clone());
+    lifetime
+}
+
+fn replace_elided_lifetimes(ty: &mut Type, lifetimes: &mut Vec<Lifetime>) {
+    match ty {
+        Type::Reference(ty_ref) => {
+            let needs_lifetime = ty_ref
+                .lifetime
+                .as_ref()
+                .is_none_or(|lt| lt.ident == "_");
+            if needs_lifetime {
+                ty_ref.lifetime = Some(next_elided_lifetime(lifetimes));
+            }
+            replace_elided_lifetimes(&mut ty_ref.elem, lifetimes);
+        }
+        Type::Path(ty_path) => {
+            if let Some(qself) = &mut ty_path.qself {
+                replace_elided_lifetimes(&mut qself.ty, lifetimes);
+            }
+            for segment in &mut ty_path.path.segments {
+                match &mut segment.arguments {
+                    PathArguments::AngleBracketed(args) => {
+                        for arg in &mut args.args {
+                            match arg {
+                                GenericArgument::Lifetime(lt) if lt.ident == "_" => {
+                                    *lt = next_elided_lifetime(lifetimes);
+                                }
+                                GenericArgument::Type(inner) => {
+                                    replace_elided_lifetimes(inner, lifetimes);
+                                }
+                                GenericArgument::AssocType(assoc) => {
+                                    replace_elided_lifetimes(&mut assoc.ty, lifetimes);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    PathArguments::Parenthesized(args) => {
+                        for input in &mut args.inputs {
+                            replace_elided_lifetimes(&mut input.ty, lifetimes);
+                        }
+                        if let ReturnType::Type(_, out) = &mut args.output {
+                            replace_elided_lifetimes(out, lifetimes);
+                        }
+                    }
+                    PathArguments::None => {}
+                }
+            }
+        }
+        Type::Slice(slice) => replace_elided_lifetimes(&mut slice.elem, lifetimes),
+        Type::Array(array) => replace_elided_lifetimes(&mut array.elem, lifetimes),
+        Type::Tuple(tuple) => {
+            for elem in &mut tuple.elems {
+                replace_elided_lifetimes(elem, lifetimes);
+            }
+        }
+        Type::Paren(paren) => replace_elided_lifetimes(&mut paren.elem, lifetimes),
+        Type::Group(group) => replace_elided_lifetimes(&mut group.elem, lifetimes),
+        Type::Ptr(ptr) => replace_elided_lifetimes(&mut ptr.elem, lifetimes),
+        _ => {}
+    }
+}
+
+fn expand_struct_component(mut component: ItemStruct) -> syn::Result<TokenStream> {
 
     let type_param_bounds_map: Vec<(Ident, Vec<TypeParamBound>)> = component
         .generics
@@ -1417,5 +1762,86 @@ mod tests {
                 .to_string()
                 .contains("component prop cannot be named `build`")
         );
+    }
+
+    #[test]
+    fn expands_fn_component_with_props_lifetimes_children_and_cx() {
+        let output = expand_component(quote! {
+            pub(crate) fn Panel(
+                title: &str,
+                #[prop(into)] subtitle: TextContent<'_>,
+                #[prop(default)] active: bool,
+                #[prop(optional)] hint: Option<&str>,
+                #[children] children: impl Children,
+                #[cx] cx: &AppContext<'_>,
+            ) -> impl IntoElement {
+                let _ = (title, subtitle, active, hint, cx);
+                children
+            }
+        })
+        .expect("fn component should expand");
+
+        let file: syn::File =
+            syn::parse2(output).expect("expanded fn component should be valid Rust");
+
+        assert!(file.items.iter().any(|item| matches!(
+            item,
+            Item::Struct(item) if item.ident == "Panel"
+        )));
+        assert!(file.items.iter().any(|item| matches!(
+            item,
+            Item::Impl(item) if item.trait_.as_ref().is_some_and(|(path, _)| {
+                path.segments.last().is_some_and(|seg| seg.ident == "RenderOnce")
+            })
+        )));
+    }
+
+    #[test]
+    fn expands_zero_arg_fn_component() {
+        let output = expand_component(quote! {
+            fn Hairline() -> impl IntoElement {
+                div()
+            }
+        })
+        .expect("zero-arg fn component should expand");
+
+        syn::parse2::<syn::File>(output).expect("expanded zero-arg fn component should be valid");
+    }
+
+    #[test]
+    fn rejects_invalid_fn_components() {
+        let lowercase = expand_component(quote! {
+            fn switch(on: bool) -> impl IntoElement {
+                div()
+            }
+        })
+        .expect_err("lowercase fn component should fail");
+        assert!(lowercase.to_string().contains("uppercase letter"));
+
+        let no_return = expand_component(quote! {
+            fn Switch(on: bool) {}
+        })
+        .expect_err("missing return type should fail");
+        assert!(no_return.to_string().contains("must return"));
+
+        let impl_prop = expand_component(quote! {
+            fn Badge(label: impl Into<TextContent<'static>>) -> impl IntoElement {
+                div()
+            }
+        })
+        .expect_err("impl Trait on non-children param should fail");
+        assert!(
+            impl_prop
+                .to_string()
+                .contains("only supported on `#[children]`")
+        );
+
+        let async_fn = expand_component(quote! {
+            async fn Switch() -> impl IntoElement {
+                div()
+            }
+        })
+        .expect_err("async fn component should fail");
+        assert!(async_fn.to_string().contains("cannot be `async`"));
     }
 }
