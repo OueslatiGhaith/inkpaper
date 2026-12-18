@@ -1,4 +1,6 @@
-use inkpaper_ui::prelude::*;
+use core::sync::atomic::{AtomicUsize, Ordering};
+
+use inkpaper_ui::{TextContent, prelude::*};
 
 type TestRuntime = Runtime;
 
@@ -79,6 +81,105 @@ fn component_builder_preserves_generics_and_where_clauses() {
 
     assert_eq!(tagged.label, "Count");
     assert_eq!(tagged.value, 42);
+}
+
+#[component]
+struct ConfigurableRow<'a> {
+    #[prop(into)]
+    label: TextContent<'a>,
+    #[prop(default)]
+    selected: bool,
+    #[prop(default = 2)]
+    depth: u8,
+    #[prop(default = "Default", into)]
+    badge: TextContent<'a>,
+    #[prop(optional)]
+    hint: Option<&'a str>,
+}
+
+impl RenderOnce for ConfigurableRow<'_> {
+    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
+        let hint = self.hint.map(|value| rsx! { <text>{value}</text> });
+
+        rsx! {
+            <div>
+                <text>{self.label}</text>
+                <text>{self.badge}</text>
+                {hint}
+            </div>
+        }
+    }
+}
+
+#[test]
+fn prop_defaults_into_and_optional_work_via_builder_and_rsx() {
+    let defaults = ConfigurableRow::builder().label("WiFi").build();
+    assert_eq!(defaults.label.as_str(), "WiFi");
+    assert!(!defaults.selected);
+    assert_eq!(defaults.depth, 2);
+    assert_eq!(defaults.badge.as_str(), "Default");
+    assert_eq!(defaults.hint, None);
+
+    let bare_optional = ConfigurableRow::builder()
+        .label(TextContent::Borrowed("Clock"))
+        .selected(true)
+        .depth(4)
+        .badge("Custom")
+        .hint("UTC+1")
+        .build();
+    assert_eq!(bare_optional.label.as_str(), "Clock");
+    assert!(bare_optional.selected);
+    assert_eq!(bare_optional.depth, 4);
+    assert_eq!(bare_optional.badge.as_str(), "Custom");
+    assert_eq!(bare_optional.hint, Some("UTC+1"));
+
+    let existing_none: Option<&str> = None;
+    let existing_some: Option<&str> = Some("Saved");
+    let forwarded_none = ConfigurableRow::builder()
+        .label("A")
+        .hint(existing_none)
+        .build();
+    let forwarded_some = ConfigurableRow::builder()
+        .label("B")
+        .hint(existing_some)
+        .build();
+    assert_eq!(forwarded_none.hint, None);
+    assert_eq!(forwarded_some.hint, Some("Saved"));
+
+    let tree = rsx! {
+        <div>
+            <ConfigurableRow label="Minimal" />
+            <ConfigurableRow label="With hint" hint="Tap" selected={true} />
+            <ConfigurableRow label="Forwarded" hint={existing_some} />
+        </div>
+    };
+    let _ = tree;
+}
+
+static DEFAULT_EVALS: AtomicUsize = AtomicUsize::new(0);
+
+fn compute_default_size() -> Pixels {
+    DEFAULT_EVALS.fetch_add(1, Ordering::Relaxed);
+    px(24)
+}
+
+#[component]
+struct LazyDefault {
+    #[prop(default = compute_default_size())]
+    size: Pixels,
+}
+
+#[test]
+fn prop_default_expression_is_evaluated_lazily() {
+    DEFAULT_EVALS.store(0, Ordering::Relaxed);
+
+    let explicit = LazyDefault::builder().size(px(32)).build();
+    assert_eq!(explicit.size, px(32));
+    assert_eq!(DEFAULT_EVALS.load(Ordering::Relaxed), 0);
+
+    let defaulted = LazyDefault::builder().build();
+    assert_eq!(defaulted.size, px(24));
+    assert_eq!(DEFAULT_EVALS.load(Ordering::Relaxed), 1);
 }
 
 /// a pool large enough for this file's runtimes, over leaked memory
