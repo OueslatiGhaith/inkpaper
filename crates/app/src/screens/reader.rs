@@ -462,23 +462,13 @@ fn definition_card<'a>(
 }
 
 #[component]
-struct LinkBox {
-    index: usize,
-    bounds: Rect,
-    on_activate: Listener<ActivateEvent>,
-}
-
-impl RenderOnce for LinkBox {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let bounds = self.bounds;
-
-        rsx! {
-            <div
-                id={("reader-link", self.index)}
-                on:activate={self.on_activate}
-                class="absolute left-{bounds.origin.x} top-{bounds.origin.y} w-{bounds.size.width} h-{bounds.size.height}"
-            />
-        }
+fn LinkBox(index: usize, bounds: Rect, on_activate: Listener<ActivateEvent>) -> impl IntoElement {
+    rsx! {
+        <div
+            id={("reader-link", index)}
+            on:activate={on_activate}
+            class="absolute left-{bounds.origin.x} top-{bounds.origin.y} w-{bounds.size.width} h-{bounds.size.height}"
+        />
     }
 }
 

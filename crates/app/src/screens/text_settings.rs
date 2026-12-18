@@ -198,38 +198,30 @@ fn selected(current: bool) -> String {
 
 /// A tab: a quarter of the width, inverted when active.
 #[component]
-struct Tab {
+fn Tab(
     index: usize,
     label: &'static str,
     active: bool,
     on_activate: Listener<ActivateEvent>,
-}
+) -> impl IntoElement {
+    let left = px(index as i32 * TAB_WIDTH + 2);
+    let width = px(TAB_WIDTH - 4);
+    let ink = if active { Color::WHITE } else { Color::BLACK };
 
-impl RenderOnce for Tab {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let left = px(self.index as i32 * TAB_WIDTH + 2);
-        let width = px(TAB_WIDTH - 4);
-        let ink = if self.active {
-            Color::WHITE
-        } else {
-            Color::BLACK
-        };
+    rsx! {
+        <div
+            id={("text-settings-tab", index)}
+            on:activate={on_activate}
+            class="absolute left-{left} top-[3px] w-{width} h-[42px] flex items-center justify-center"
+        >
+            {#if active}
+                <div class="absolute left-0 top-0 w-full h-full rounded-md bg-black" />
+            {/if}
 
-        rsx! {
-            <div
-                id={("text-settings-tab", self.index)}
-                on:activate={self.on_activate}
-                class="absolute left-{left} top-[3px] w-{width} h-[42px] flex items-center justify-center"
-            >
-                {#if self.active}
-                    <div class="absolute left-0 top-0 w-full h-full rounded-md bg-black" />
-                {/if}
-
-                <text class="text-xl text-{color:ink} no-wrap max-lines-1">
-                    {self.label}
-                </text>
-            </div>
-        }
+            <text class="text-xl text-{color:ink} no-wrap max-lines-1">
+                {label}
+            </text>
+        </div>
     }
 }
 

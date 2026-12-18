@@ -330,67 +330,59 @@ impl Render for ReaderDrawer {
 /// A Text panel row: the setting on the left, its value on the right, like
 /// crosspoint's panel rows.
 #[component]
-struct TextRow {
+fn TextRow(
     index: usize,
     label: &'static str,
     value: String,
     on_activate: Listener<ActivateEvent>,
-}
-
-impl RenderOnce for TextRow {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div
-                id={("reader-menu-text-row", self.index)}
-                on:activate={self.on_activate}
-                class="w-full h-16 relative"
-            >
-                <div class="absolute left-8 top-0 w-[280px] h-16 flex items-center">
-                    <text class="text-xl no-wrap max-lines-1 text-ellipsis">
-                        {self.label}
-                    </text>
-                </div>
-
-                <div class="absolute right-8 top-0 w-[120px] h-16 flex items-center justify-end">
-                    <text class="text-xl font-bold no-wrap max-lines-1">
-                        {self.value}
-                    </text>
-                </div>
+) -> impl IntoElement {
+    rsx! {
+        <div
+            id={("reader-menu-text-row", index)}
+            on:activate={on_activate}
+            class="w-full h-16 relative"
+        >
+            <div class="absolute left-8 top-0 w-[280px] h-16 flex items-center">
+                <text class="text-xl no-wrap max-lines-1 text-ellipsis">
+                    {label}
+                </text>
             </div>
-        }
+
+            <div class="absolute right-8 top-0 w-[120px] h-16 flex items-center justify-end">
+                <text class="text-xl font-bold no-wrap max-lines-1">
+                    {value}
+                </text>
+            </div>
+        </div>
     }
 }
 
 #[component]
-struct MenuTab {
+fn MenuTab(
     id: &'static str,
     icon: SvgSource,
     icon_size: Pixels,
     left: Pixels,
     active: bool,
     on_activate: Listener<ActivateEvent>,
-}
+) -> impl IntoElement {
+    let (background, foreground) = if active {
+        (Color::BLACK, Color::WHITE)
+    } else {
+        (Color::WHITE, Color::BLACK)
+    };
 
-impl RenderOnce for MenuTab {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let (background, foreground) = if self.active {
-            (Color::BLACK, Color::WHITE)
-        } else {
-            (Color::WHITE, Color::BLACK)
-        };
-
-        rsx! {
-            <div
-                id={self.id}
-                on:activate={self.on_activate}
-                class="absolute left-{self.left} top-2 w-[232px] h-[46px] rounded-sm bg-{background} flex items-center justify-center"
-            >
-                {
-                    svg(self.icon)
-                        .size(Size::new(self.icon_size, self.icon_size))
-                        .text_color(foreground)
-                }
-            </div>
-        }
+    rsx! {
+        <div
+            id={id}
+            on:activate={on_activate}
+            class="absolute left-{left} top-2 w-[232px] h-[46px] rounded-sm bg-{background} flex items-center justify-center"
+        >
+            {
+                svg(icon)
+                    .size(Size::new(icon_size, icon_size))
+                    .text_color(foreground)
+            }
+        </div>
     }
 }

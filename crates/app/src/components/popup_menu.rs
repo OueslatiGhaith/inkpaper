@@ -77,32 +77,28 @@ impl RenderOnce for PopupMenu<'_> {
 }
 
 #[component]
-struct PopupMenuRow<'a> {
+fn PopupMenuRow(
     index: usize,
-    item: MenuItem<'a>,
+    item: MenuItem<'_>,
     on_item: Listener<ActivateEvent>,
-}
-
-impl RenderOnce for PopupMenuRow<'_> {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div
-                id={("popup-menu-item", self.index)}
-                on:activate={self.on_item}
-                class="w-full h-14 relative"
-            >
-                <div class="absolute left-4 top-0 w-[270px] h-14 flex items-center">
-                    <text class="text-xl no-wrap max-lines-1 text-ellipsis">
-                        {self.item.label}
-                    </text>
-                </div>
-
-                <div class="absolute right-4 top-0 w-[120px] h-14 flex items-center justify-end">
-                    <text class="text-xl no-wrap max-lines-1">
-                        {self.item.value}
-                    </text>
-                </div>
+) -> impl IntoElement {
+    rsx! {
+        <div
+            id={("popup-menu-item", index)}
+            on:activate={on_item}
+            class="w-full h-14 relative"
+        >
+            <div class="absolute left-4 top-0 w-[270px] h-14 flex items-center">
+                <text class="text-xl no-wrap max-lines-1 text-ellipsis">
+                    {item.label}
+                </text>
             </div>
-        }
+
+            <div class="absolute right-4 top-0 w-[120px] h-14 flex items-center justify-end">
+                <text class="text-xl no-wrap max-lines-1">
+                    {item.value}
+                </text>
+            </div>
+        </div>
     }
 }

@@ -89,37 +89,31 @@ fn width(key: Key) -> Pixels {
 }
 
 #[component]
-struct KeyButton<'a> {
+fn KeyButton(
     key: Key,
-    label: &'a str,
+    label: &str,
     width: Pixels,
     /// black, for a Shift that's on and a submit key that can be pressed
     inverted: bool,
     on_key: Option<Listener<ActivateEvent>>,
-}
+) -> impl IntoElement {
+    let (background, ink) = if inverted {
+        (Color::BLACK, Color::WHITE)
+    } else if on_key.is_some() {
+        (Color::WHITE, Color::BLACK)
+    } else {
+        (Color::WHITE, Color::rgb(170, 170, 170))
+    };
 
-impl RenderOnce for KeyButton<'_> {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let (background, ink) = if self.inverted {
-            (Color::BLACK, Color::WHITE)
-        } else if self.on_key.is_some() {
-            (Color::WHITE, Color::BLACK)
-        } else {
-            (Color::WHITE, Color::rgb(170, 170, 170))
-        };
-
-        let width = self.width;
-
-        rsx! {
-            <div
-                id={("key", self.key.code())}
-                on:activate={self.on_key}
-                class="w-{width} h-[58px] rounded-md border-2 border-{color:ink} bg-{background} flex items-center justify-center"
-            >
-                <text class="text-xl no-wrap text-{color:ink}">
-                    {self.label}
-                </text>
-            </div>
-        }
+    rsx! {
+        <div
+            id={("key", key.code())}
+            on:activate={on_key}
+            class="w-{width} h-[58px] rounded-md border-2 border-{color:ink} bg-{background} flex items-center justify-center"
+        >
+            <text class="text-xl no-wrap text-{color:ink}">
+                {label}
+            </text>
+        </div>
     }
 }

@@ -9,70 +9,53 @@ use crate::{
 };
 
 #[component]
-pub(crate) struct HomeHeader {
-    battery: Entity<BatteryIndicator>,
-}
-
-impl RenderOnce for HomeHeader {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div class="w-full h-full relative">
-                {self.battery}
-            </div>
-        }
+pub(crate) fn HomeHeader(battery: Entity<BatteryIndicator>) -> impl IntoElement {
+    rsx! {
+        <div class="w-full h-full relative">
+            {battery}
+        </div>
     }
 }
 
 #[component]
-pub(crate) struct TitleHeader<'a> {
-    title: &'a str,
-    battery: Entity<BatteryIndicator>,
-}
+pub(crate) fn TitleHeader(title: &str, battery: Entity<BatteryIndicator>) -> impl IntoElement {
+    rsx! {
+        <div class="w-full h-full relative">
+            {battery}
 
-impl RenderOnce for TitleHeader<'_> {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div class="w-full h-full relative">
-                {self.battery}
-
-                <div class="absolute left-5 top-3 h-[52px] flex items-center">
-                    <text class="font-bold text-2xl no-wrap max-lines-1 text-ellipsis">
-                        {self.title}
-                    </text>
-                </div>
+            <div class="absolute left-5 top-3 h-[52px] flex items-center">
+                <text class="font-bold text-2xl no-wrap max-lines-1 text-ellipsis">
+                    {title}
+                </text>
             </div>
-        }
+        </div>
     }
 }
 
 #[component]
-pub(crate) struct BackHeader<'a> {
-    title: &'a str,
+pub(crate) fn BackHeader(
+    title: &str,
     battery: Entity<BatteryIndicator>,
     on_back: Listener<ActivateEvent>,
-}
+) -> impl IntoElement {
+    rsx! {
+        <div class="w-full h-full relative">
+            {battery}
 
-impl RenderOnce for BackHeader<'_> {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div class="w-full h-full relative">
-                {self.battery}
-
-                <div
-                    id="back"
-                    on:activate={self.on_back}
-                    class="absolute left-0 top-3 w-[52px] h-[52px] flex items-center justify-center"
-                >
-                    <Icon kind={IconKind::ChevronLeft} size={px(32)} />
-                </div>
-
-                <div class="absolute left-[60px] top-3 h-[52px] flex items-center">
-                    <text class="font-bold text-2xl no-wrap max-lines-1 text-ellipsis">
-                        {self.title}
-                    </text>
-                </div>
+            <div
+                id="back"
+                on:activate={on_back}
+                class="absolute left-0 top-3 w-[52px] h-[52px] flex items-center justify-center"
+            >
+                <Icon kind={IconKind::ChevronLeft} size={px(32)} />
             </div>
-        }
+
+            <div class="absolute left-[60px] top-3 h-[52px] flex items-center">
+                <text class="font-bold text-2xl no-wrap max-lines-1 text-ellipsis">
+                    {title}
+                </text>
+            </div>
+        </div>
     }
 }
 
@@ -97,28 +80,22 @@ impl Render for BatteryIndicator {
 }
 
 #[component]
-struct BatteryLabel {
-    battery: Option<BatteryStatus>,
-}
+fn BatteryLabel(battery: Option<BatteryStatus>) -> impl IntoElement {
+    let label = match battery {
+        Some(battery) => format!("{}%", battery.percent()),
+        None => "--%".into(),
+    };
 
-impl RenderOnce for BatteryLabel {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let label = match self.battery {
-            Some(battery) => format!("{}%", battery.percent()),
-            None => "--%".into(),
-        };
+    let icon = battery.map(battery_icon);
 
-        let icon = self.battery.map(battery_icon);
+    rsx! {
+        <div class="absolute top-0 right-[18px] flex items-center gap-1">
+            <text class="text-base">{label}</text>
 
-        rsx! {
-            <div class="absolute top-0 right-[18px] flex items-center gap-1">
-                <text class="text-base">{label}</text>
-
-                {#if let Some(icon) = icon}
-                    <Icon kind={icon} size={px(24)} />
-                {/if}
-            </div>
-        }
+            {#if let Some(icon) = icon}
+                <Icon kind={icon} size={px(24)} />
+            {/if}
+        </div>
     }
 }
 

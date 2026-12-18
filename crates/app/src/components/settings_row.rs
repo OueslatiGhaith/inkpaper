@@ -145,22 +145,16 @@ impl RenderOnce for SettingsToggleRow<'_> {
 /// crossink's switch: a 40 × 24 pill with its knob at the right and filled
 /// black when on.
 #[component]
-struct Switch {
-    on: bool,
-}
+fn Switch(on: bool) -> impl IntoElement {
+    let (track, knob, knob_left) = if on {
+        (Color::BLACK, Color::WHITE, px(18))
+    } else {
+        (Color::WHITE, Color::BLACK, px(2))
+    };
 
-impl RenderOnce for Switch {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let (track, knob, knob_left) = if self.on {
-            (Color::BLACK, Color::WHITE, px(18))
-        } else {
-            (Color::WHITE, Color::BLACK, px(2))
-        };
-
-        rsx! {
-            <div class="relative w-10 h-6 rounded-[12px] border-2 border-black bg-{track}">
-                <div class="absolute left-{knob_left} top-[2px] w-4 h-4 rounded-[8px] bg-{knob}" />
-            </div>
-        }
+    rsx! {
+        <div class="relative w-10 h-6 rounded-[12px] border-2 border-black bg-{track}">
+            <div class="absolute left-{knob_left} top-[2px] w-4 h-4 rounded-[8px] bg-{knob}" />
+        </div>
     }
 }
