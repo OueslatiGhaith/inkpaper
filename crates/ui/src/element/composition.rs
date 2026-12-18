@@ -65,6 +65,43 @@ impl<T> ComponentSlot<T> {
     }
 }
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a component",
+    label = "add `#[component]` to `{Self}` or implement `Component`"
+)]
+pub trait Component: Sized {
+    type Builder;
+
+    fn builder() -> Self::Builder;
+}
+
+#[doc(hidden)]
+pub struct PropUnset;
+
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct PropSet<T>(pub T);
+
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "missing required prop `{Prop}` on `{Component}`",
+    label = "add `{Prop}` before building `{Component}`"
+)]
+pub trait PropProvided<Component, Prop> {
+    type Value;
+
+    fn into_prop_value(self) -> Self::Value;
+}
+
+impl<Component, Prop, T> PropProvided<Component, Prop> for PropSet<T> {
+    type Value = T;
+
+    #[inline(always)]
+    fn into_prop_value(self) -> Self::Value {
+        self.0
+    }
+}
+
 pub trait ComponentChildren<C>: Sized
 where
     C: Children,
