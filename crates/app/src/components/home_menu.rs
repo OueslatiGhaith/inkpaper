@@ -1,6 +1,6 @@
 use inkpaper_ui::prelude::*;
 
-use crate::components::icon::{Icon, IconKind, IconProps};
+use crate::components::icon::{Icon, IconKind};
 
 #[component]
 pub(crate) struct HomeMenu {
@@ -44,24 +44,20 @@ impl RenderOnce for HomeMenu {
 }
 
 #[component]
-struct HomeMenuRow {
+fn HomeMenuRow(
     id: &'static str,
     label: &'static str,
     icon: IconKind,
     on_activate: Listener<ActivateEvent>,
-}
-
-impl RenderOnce for HomeMenuRow {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div
-                id={self.id}
-                on:activate={self.on_activate}
-                class="w-full h-14 flex items-center pl-4 gap-2.5"
-            >
-                <Icon kind={self.icon} size={px(32)} />
-                <text class="text-2xl">{self.label}</text>
-            </div>
-        }
+) -> impl IntoElement {
+    rsx! {
+        <div
+            id={id}
+            on:activate={on_activate}
+            class="w-full h-14 flex items-center pl-4 gap-2.5"
+        >
+            <Icon kind={icon} size={px(32)} />
+            <text class="text-2xl">{label}</text>
+        </div>
     }
 }

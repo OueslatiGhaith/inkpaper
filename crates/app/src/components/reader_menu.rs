@@ -5,9 +5,9 @@ use inkpaper_ui::prelude::*;
 use crate::{
     InkPaperApp,
     components::{
-        drawer_handle::{DrawerHandle, DrawerHandleProps},
-        option_picker::{OptionPicker, OptionPickerProps},
-        settings_row::{ListRow, ListRowProps},
+        drawer_handle::DrawerHandle,
+        option_picker::OptionPicker,
+        settings_row::ListRow,
     },
     reader::{TextSetting, TextSettings},
 };
@@ -54,16 +54,16 @@ impl RenderOnce for ReaderMenu {
             .iter()
             .enumerate()
             .map(move |(index, &setting)| {
-                TextRow::from(TextRowProps {
-                    index,
-                    label: setting.label(),
-                    value: if setting == TextSetting::Font {
+                TextRow::builder()
+                    .index(index)
+                    .label(setting.label())
+                    .value(if setting == TextSetting::Font {
                         font_name.clone()
                     } else {
                         setting.value(text)
-                    },
-                    on_activate: on_text_row,
-                })
+                    })
+                    .on_activate(on_text_row)
+                    .build()
             });
         let text_rows = div().w_full().flex().flex_col().children(text_rows);
 
@@ -91,10 +91,8 @@ impl RenderOnce for ReaderMenu {
                         <ListRow
                             id={("reader-menu-select-chapter", 0)}
                             label="Select Chapter"
-                            depth={0}
-                            selected={false}
-                            chevron={true}
-                            on_activate={Some(self.on_select_chapter)}
+                            chevron
+                            on_activate={self.on_select_chapter}
                         />
 
                         // like crosspoint, only on pages with links
@@ -102,10 +100,8 @@ impl RenderOnce for ReaderMenu {
                             <ListRow
                                 id={("reader-menu-links", 0)}
                                 label="Links and footnotes"
-                                depth={0}
-                                selected={false}
-                                chevron={true}
-                                on_activate={Some(self.on_links)}
+                                chevron
+                                on_activate={self.on_links}
                             />
                         {/if}
                     </div>
@@ -286,34 +282,37 @@ impl Render for ReaderDrawer {
         let links = app.reader.page_link_labels();
         let has_links = !links.is_empty();
 
-        let menu = ReaderMenu::from(ReaderMenuProps {
-            tab: self.tab,
-            text,
-            font_name: app.reader_font_name(),
-            on_close: cx.listener(Self::activate_close),
-            on_text_tab: cx.listener(Self::activate_text_tab),
-            on_more_tab: cx.listener(Self::activate_more_tab),
-            on_text_row: cx.listener(Self::activate_text_row),
-            on_select_chapter: cx.listener(Self::activate_select_chapter),
-            has_links,
-            on_links: cx.listener(Self::activate_links),
-        });
+        let menu = ReaderMenu::builder()
+            .tab(self.tab)
+            .text(text)
+            .font_name(app.reader_font_name())
+            .on_close(cx.listener(Self::activate_close))
+            .on_text_tab(cx.listener(Self::activate_text_tab))
+            .on_more_tab(cx.listener(Self::activate_more_tab))
+            .on_text_row(cx.listener(Self::activate_text_row))
+            .on_select_chapter(cx.listener(Self::activate_select_chapter))
+            .has_links(has_links)
+            .on_links(cx.listener(Self::activate_links))
+            .build();
 
         let picker = match picker {
-            Some(DrawerPicker::Text(setting)) => Some(OptionPicker::from(OptionPickerProps {
-                title: setting.label(),
-                options: setting.options(),
-                selected: setting.selected(text),
-                on_option: cx.listener(Self::activate_option),
-                on_dismiss: cx.listener(Self::activate_dismiss_picker),
-            })),
-            Some(DrawerPicker::Links) => Some(OptionPicker::from(OptionPickerProps {
-                title: "Links and footnotes",
-                options: links,
-                selected: None,
-                on_option: cx.listener(Self::activate_option),
-                on_dismiss: cx.listener(Self::activate_dismiss_picker),
-            })),
+            Some(DrawerPicker::Text(setting)) => Some(
+                OptionPicker::builder()
+                    .title(setting.label())
+                    .options(setting.options())
+                    .selected(setting.selected(text))
+                    .on_option(cx.listener(Self::activate_option))
+                    .on_dismiss(cx.listener(Self::activate_dismiss_picker))
+                    .build(),
+            ),
+            Some(DrawerPicker::Links) => Some(
+                OptionPicker::builder()
+                    .title("Links and footnotes")
+                    .options(links)
+                    .on_option(cx.listener(Self::activate_option))
+                    .on_dismiss(cx.listener(Self::activate_dismiss_picker))
+                    .build(),
+            ),
             None => None,
         };
 
@@ -331,67 +330,59 @@ impl Render for ReaderDrawer {
 /// A Text panel row: the setting on the left, its value on the right, like
 /// crosspoint's panel rows.
 #[component]
-struct TextRow {
+fn TextRow(
     index: usize,
     label: &'static str,
     value: String,
     on_activate: Listener<ActivateEvent>,
-}
-
-impl RenderOnce for TextRow {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div
-                id={("reader-menu-text-row", self.index)}
-                on:activate={self.on_activate}
-                class="w-full h-16 relative"
-            >
-                <div class="absolute left-8 top-0 w-[280px] h-16 flex items-center">
-                    <text class="text-xl no-wrap max-lines-1 text-ellipsis">
-                        {self.label}
-                    </text>
-                </div>
-
-                <div class="absolute right-8 top-0 w-[120px] h-16 flex items-center justify-end">
-                    <text class="text-xl font-bold no-wrap max-lines-1">
-                        {self.value}
-                    </text>
-                </div>
+) -> impl IntoElement {
+    rsx! {
+        <div
+            id={("reader-menu-text-row", index)}
+            on:activate={on_activate}
+            class="w-full h-16 relative"
+        >
+            <div class="absolute left-8 top-0 w-[280px] h-16 flex items-center">
+                <text class="text-xl no-wrap max-lines-1 text-ellipsis">
+                    {label}
+                </text>
             </div>
-        }
+
+            <div class="absolute right-8 top-0 w-[120px] h-16 flex items-center justify-end">
+                <text class="text-xl font-bold no-wrap max-lines-1">
+                    {value}
+                </text>
+            </div>
+        </div>
     }
 }
 
 #[component]
-struct MenuTab {
+fn MenuTab(
     id: &'static str,
     icon: SvgSource,
     icon_size: Pixels,
     left: Pixels,
     active: bool,
     on_activate: Listener<ActivateEvent>,
-}
+) -> impl IntoElement {
+    let (background, foreground) = if active {
+        (Color::BLACK, Color::WHITE)
+    } else {
+        (Color::WHITE, Color::BLACK)
+    };
 
-impl RenderOnce for MenuTab {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let (background, foreground) = if self.active {
-            (Color::BLACK, Color::WHITE)
-        } else {
-            (Color::WHITE, Color::BLACK)
-        };
-
-        rsx! {
-            <div
-                id={self.id}
-                on:activate={self.on_activate}
-                class="absolute left-{self.left} top-2 w-[232px] h-[46px] rounded-sm bg-{background} flex items-center justify-center"
-            >
-                {
-                    svg(self.icon)
-                        .size(Size::new(self.icon_size, self.icon_size))
-                        .text_color(foreground)
-                }
-            </div>
-        }
+    rsx! {
+        <div
+            id={id}
+            on:activate={on_activate}
+            class="absolute left-{left} top-2 w-[232px] h-[46px] rounded-sm bg-{background} flex items-center justify-center"
+        >
+            {
+                svg(icon)
+                    .size(Size::new(icon_size, icon_size))
+                    .text_color(foreground)
+            }
+        </div>
     }
 }

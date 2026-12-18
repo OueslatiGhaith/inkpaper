@@ -5,9 +5,9 @@ use crate::{
     app::{Back, Entry, ScreenInput, ScreenLifecycle, ScreenView, SideButton},
     browser::{BrowseEntry, BrowseEntryKind},
     components::{
-        file_row::{FILE_ROW_HEIGHT, FileKind, FileRow, FileRowProps},
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        page_number::{PageNumber, PageNumberProps},
+        file_row::{FILE_ROW_HEIGHT, FileKind, FileRow},
+        header::{BackHeader, BatteryIndicator},
+        page_number::PageNumber,
     },
     paging,
 };
@@ -114,13 +114,13 @@ impl RenderOnce for FileList<'_> {
                     BrowseEntryKind::File => FileKind::File,
                 };
 
-                FileRow::from(FileRowProps {
-                    id: index,
-                    name: entry.display_name(),
-                    extension: entry.extension(),
-                    kind,
-                    on_activate: on_entry,
-                })
+                FileRow::builder()
+                    .id(index)
+                    .name(entry.display_name())
+                    .extension(entry.extension())
+                    .kind(kind)
+                    .on_activate(on_entry)
+                    .build()
             },
         )
     }
@@ -177,18 +177,18 @@ impl ScreenView for BrowseFilesRoute {
         app: &'a InkPaperApp,
         cx: &mut Context<'_, InkPaperApp>,
     ) -> AnyElement<'a> {
-        BrowseFilesScreen::from(BrowseFilesScreenProps {
-            title: app.browser.title(),
-            path: app.browser.path(),
-            entries: app.browser.entries(),
-            on_entry: cx.listener(InkPaperApp::activate_browse_entry),
-            revision: app.browser.revision(),
-            page: app.browser.page(ROWS_PER_PAGE),
-            page_count: app.browser.page_count(ROWS_PER_PAGE),
-            error: app.browser.error(),
-            battery: app.battery_indicator,
-            on_back: cx.listener(InkPaperApp::activate_back),
-        })
-        .into_any_element()
+        BrowseFilesScreen::builder()
+            .title(app.browser.title())
+            .path(app.browser.path())
+            .entries(app.browser.entries())
+            .on_entry(cx.listener(InkPaperApp::activate_browse_entry))
+            .revision(app.browser.revision())
+            .page(app.browser.page(ROWS_PER_PAGE))
+            .page_count(app.browser.page_count(ROWS_PER_PAGE))
+            .error(app.browser.error())
+            .battery(app.battery_indicator)
+            .on_back(cx.listener(InkPaperApp::activate_back))
+            .build()
+            .into_any_element()
     }
 }

@@ -6,13 +6,10 @@ use crate::{
     InkPaperApp,
     app::{Back, Entry, Exit, ScreenInput, ScreenLifecycle, ScreenView, SideButton},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        option_picker::{OptionPicker, OptionPickerProps},
-        page_number::{PageNumber, PageNumberProps},
-        settings_row::{
-            LIST_ROW_HEIGHT, SettingsToggleRow, SettingsToggleRowProps, SettingsValueRow,
-            SettingsValueRowProps,
-        },
+        header::{BackHeader, BatteryIndicator},
+        option_picker::OptionPicker,
+        page_number::PageNumber,
+        settings_row::{LIST_ROW_HEIGHT, SettingsToggleRow, SettingsValueRow},
     },
     fonts::{card_for, reader_family},
     paging::{self, PageTurn, Pager},
@@ -76,12 +73,12 @@ impl RenderOnce for TextSettingsScreen {
             .iter()
             .enumerate()
             .map(move |(index, &item)| {
-                Tab::from(TabProps {
-                    index,
-                    label: item.label(),
-                    active: item == tab,
-                    on_activate: on_tab,
-                })
+                Tab::builder()
+                    .index(index)
+                    .label(item.label())
+                    .active(item == tab)
+                    .on_activate(on_tab)
+                    .build()
             });
         let tabs = div().w_full().h_full().relative().children(tabs);
 
@@ -161,7 +158,7 @@ fn setting_row(
         {#match row}
             {:case TextSettingsRow::Setting(setting) if setting.is_toggle()}
                 <SettingsToggleRow
-                    id={id}
+                    {id}
                     label={setting.screen_label()}
                     on={setting.is_on(text)}
                     on_activate={on_row}
@@ -169,29 +166,26 @@ fn setting_row(
 
             {:case TextSettingsRow::Font { font, name }}
                 <SettingsValueRow
-                    id={id}
-                    label={name.into()}
-                    value={selected(font == text.font()).into()}
-                    selected={false}
-                    on_activate={Some(on_row)}
+                    {id}
+                    label={name}
+                    value={selected(font == text.font())}
+                    on_activate={on_row}
                 />
 
             {:case TextSettingsRow::Size(size)}
                 <SettingsValueRow
-                    id={id}
-                    label={format!("{size}").into()}
-                    value={selected(size == text.font_size()).into()}
-                    selected={false}
-                    on_activate={Some(on_row)}
+                    {id}
+                    label={format!("{size}")}
+                    value={selected(size == text.font_size())}
+                    on_activate={on_row}
                 />
 
             {:case TextSettingsRow::Setting(setting)}
                 <SettingsValueRow
-                    id={id}
-                    label={setting.screen_label().into()}
-                    value={setting.value(text).into()}
-                    selected={false}
-                    on_activate={Some(on_row)}
+                    {id}
+                    label={setting.screen_label()}
+                    value={setting.value(text)}
+                    on_activate={on_row}
                 />
         {/match}
     }
@@ -204,38 +198,30 @@ fn selected(current: bool) -> String {
 
 /// A tab: a quarter of the width, inverted when active.
 #[component]
-struct Tab {
+fn Tab(
     index: usize,
     label: &'static str,
     active: bool,
     on_activate: Listener<ActivateEvent>,
-}
+) -> impl IntoElement {
+    let left = px(index as i32 * TAB_WIDTH + 2);
+    let width = px(TAB_WIDTH - 4);
+    let ink = if active { Color::WHITE } else { Color::BLACK };
 
-impl RenderOnce for Tab {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let left = px(self.index as i32 * TAB_WIDTH + 2);
-        let width = px(TAB_WIDTH - 4);
-        let ink = if self.active {
-            Color::WHITE
-        } else {
-            Color::BLACK
-        };
+    rsx! {
+        <div
+            id={("text-settings-tab", index)}
+            on:activate={on_activate}
+            class="absolute left-{left} top-[3px] w-{width} h-[42px] flex items-center justify-center"
+        >
+            {#if active}
+                <div class="absolute left-0 top-0 w-full h-full rounded-md bg-black" />
+            {/if}
 
-        rsx! {
-            <div
-                id={("text-settings-tab", self.index)}
-                on:activate={self.on_activate}
-                class="absolute left-{left} top-[3px] w-{width} h-[42px] flex items-center justify-center"
-            >
-                {#if self.active}
-                    <div class="absolute left-0 top-0 w-full h-full rounded-md bg-black" />
-                {/if}
-
-                <text class="text-xl text-{color:ink} no-wrap max-lines-1">
-                    {self.label}
-                </text>
-            </div>
-        }
+            <text class="text-xl text-{color:ink} no-wrap max-lines-1">
+                {label}
+            </text>
+        </div>
     }
 }
 
@@ -413,22 +399,22 @@ impl Render for TextSettingsView {
         let rows = state.rows(tab);
         self.row_count = rows.len();
 
-        TextSettingsScreen::from(TextSettingsScreenProps {
-            tab,
-            text: draft,
-            font_name: state.font_name(draft.font()),
-            page: self.pager.page(rows.len(), ROWS_PER_PAGE),
-            page_count: Pager::page_count(rows.len(), ROWS_PER_PAGE),
-            rows,
-            picker: self.picker,
-            preview: cx.canvas(|view: &Self, paint| view.paint_preview(paint)),
-            battery: app.battery_indicator,
-            on_back: cx.listener(Self::activate_back),
-            on_tab: cx.listener(Self::activate_tab),
-            on_row: cx.listener(Self::activate_row),
-            on_option: cx.listener(Self::activate_option),
-            on_dismiss_picker: cx.listener(Self::activate_dismiss_picker),
-        })
+        TextSettingsScreen::builder()
+            .tab(tab)
+            .text(draft)
+            .font_name(state.font_name(draft.font()))
+            .page(self.pager.page(rows.len(), ROWS_PER_PAGE))
+            .page_count(Pager::page_count(rows.len(), ROWS_PER_PAGE))
+            .rows(rows)
+            .picker(self.picker)
+            .preview(cx.canvas(|view: &Self, paint| view.paint_preview(paint)))
+            .battery(app.battery_indicator)
+            .on_back(cx.listener(Self::activate_back))
+            .on_tab(cx.listener(Self::activate_tab))
+            .on_row(cx.listener(Self::activate_row))
+            .on_option(cx.listener(Self::activate_option))
+            .on_dismiss_picker(cx.listener(Self::activate_dismiss_picker))
+            .build()
     }
 }
 

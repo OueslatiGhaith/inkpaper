@@ -5,9 +5,9 @@ use crate::{
     ClockSyncStatus, InkPaperApp, UtcOffset,
     app::{Entry, Exit, ScreenInput, ScreenLifecycle, ScreenView, ScreenViews},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        settings_row::{ListRow, ListRowProps, SettingsValueRow, SettingsValueRowProps},
-        slider::{Slider, SliderPhase, SliderProps, SliderScrubEvent},
+        header::{BackHeader, BatteryIndicator},
+        settings_row::{ListRow, SettingsValueRow},
+        slider::{Slider, SliderPhase, SliderScrubEvent},
     },
 };
 
@@ -51,18 +51,14 @@ impl RenderOnce for ClockSettingsScreen<'_> {
                 <div class="absolute left-0 top-[286px] w-[480px] flex flex-col">
                     <SettingsValueRow
                         id={("clock-wifi", 0)}
-                        label={"WiFi Network".into()}
-                        value={self.network.unwrap_or("Not connected").into()}
-                        selected={false}
-                        on_activate={Some(self.on_wifi)}
+                        label="WiFi Network"
+                        value={self.network.unwrap_or("Not connected")}
+                        on_activate={self.on_wifi}
                     />
 
                     <ListRow
                         id={("clock-sync", 0)}
                         label="Sync Clock"
-                        depth={0}
-                        selected={false}
-                        chevron={false}
                         on_activate={on_sync}
                     />
                 </div>
@@ -165,9 +161,9 @@ impl Render for TimezoneView {
                     <Slider
                         id="clock-timezone"
                         value={utc_offset.slider_value()}
-                        on_decrease={Some(on_decrease)}
-                        on_increase={Some(on_increase)}
-                        on_scrub={Some(on_scrub)}
+                        {on_decrease}
+                        {on_increase}
+                        {on_scrub}
                     />
                 </div>
             </div>
@@ -206,15 +202,15 @@ impl ScreenView for ClockSettingsRoute {
             return div().into_any_element();
         };
 
-        ClockSettingsScreen::from(ClockSettingsScreenProps {
-            network: app.wifi.saved().connected().map(|network| network.ssid()),
-            battery: app.battery_indicator,
-            timezone,
-            sync: app.clock.sync_status(),
-            on_back: cx.listener(InkPaperApp::activate_back),
-            on_sync: cx.listener(InkPaperApp::activate_sync_clock),
-            on_wifi: cx.listener(InkPaperApp::show_wifi_networks),
-        })
-        .into_any_element()
+        ClockSettingsScreen::builder()
+            .network(app.wifi.saved().connected().map(|network| network.ssid()))
+            .battery(app.battery_indicator)
+            .timezone(timezone)
+            .sync(app.clock.sync_status())
+            .on_back(cx.listener(InkPaperApp::activate_back))
+            .on_sync(cx.listener(InkPaperApp::activate_sync_clock))
+            .on_wifi(cx.listener(InkPaperApp::show_wifi_networks))
+            .build()
+            .into_any_element()
     }
 }

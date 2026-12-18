@@ -130,13 +130,50 @@ fn rejects_duplicate_component_props() {
 }
 
 #[test]
-fn rejects_component_prop_without_value() {
+fn expands_boolean_component_prop_shorthand() {
+    let result = expand_rsx(quote! {
+        <ListRow chevron />
+    })
+    .expect("boolean prop shorthand should expand")
+    .to_string();
+
+    assert!(result.contains(". chevron (true)"));
+}
+
+#[test]
+fn expands_identifier_component_prop_shorthand() {
+    let result = expand_rsx(quote! {
+        <BackHeader {title} {battery} />
+    })
+    .expect("identifier prop shorthand should expand")
+    .to_string();
+
+    assert!(result.contains(". title (title)"));
+    assert!(result.contains(". battery (battery)"));
+}
+
+#[test]
+fn rejects_non_identifier_component_shorthand() {
     let error = expand_rsx(quote! {
-        <TopBar clock />
+        <BackHeader {self.title} />
     })
     .unwrap_err();
 
-    assert!(error.to_string().contains("requires a Rust expression"));
+    assert!(error.to_string().contains("requires a single identifier"));
+}
+
+#[test]
+fn rejects_duplicate_component_shorthand_prop() {
+    let error = expand_rsx(quote! {
+        <BackHeader {title} title="Other" />
+    })
+    .unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("duplicate component prop `title`")
+    );
 }
 
 #[test]

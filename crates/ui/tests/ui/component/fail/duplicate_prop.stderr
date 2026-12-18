@@ -1,0 +1,12 @@
+error[E0599]: no method named `label` found for struct `__RowBuilder<'_, inkpaper_ui::PropSet<&str>, inkpaper_ui::PropUnset>` in the current scope
+  --> tests/ui/component/fail/duplicate_prop.rs:12:10
+   |
+ 3 | #[component]
+   | ------------ method `label` not found for this struct
+...
+10 |     let _ = Row::builder()
+11 |         .label("First")
+12 |         .label("Second")
+   |          ^^^^^ method not found in `__RowBuilder<'_, inkpaper_ui::PropSet<&str>, inkpaper_ui::PropUnset>`
+   |
+   = note: the method was found for `__RowBuilder<'a, inkpaper_ui::PropUnset, __InkPaperProp1>`

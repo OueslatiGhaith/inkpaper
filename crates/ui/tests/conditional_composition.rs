@@ -223,3 +223,103 @@ fn match_renders_only_the_matching_arm() {
         (idle_nodes + 2, status + "Failed".len())
     );
 }
+
+struct RsxOptionalChild {
+    subtitle: Option<&'static str>,
+}
+
+impl Render for RsxOptionalChild {
+    fn render(&mut self, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let subtitle = self.subtitle.map(|value| {
+            rsx! {
+                <text>{value}</text>
+            }
+        });
+
+        rsx! {
+            <div>
+                <text>"Title"</text>
+                {subtitle}
+            </div>
+        }
+    }
+}
+
+#[test]
+fn rsx_mounts_option_children_without_placeholder_nodes() {
+    let render = |subtitle| {
+        let mut runtime = TestRuntime::new(pool());
+        runtime
+            .create_root(move |_| RsxOptionalChild { subtitle })
+            .unwrap();
+        runtime.rebuild().unwrap();
+
+        (runtime.frame_node_count(), runtime.frame_text_bytes_used())
+    };
+
+    let (without_nodes, without_text) = render(None);
+    let (with_nodes, with_text) = render(Some("Subtitle"));
+
+    assert_eq!(with_nodes, without_nodes + 1);
+    assert_eq!(with_text, without_text + "Subtitle".len());
+}
+
+struct RsxChildrenWrapper<C = NoChildren> {
+    children: C,
+}
+
+impl<C> RenderOnce for RsxChildrenWrapper<C>
+where
+    C: Children,
+{
+    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
+        rsx! {
+            <div class="p-2">
+                {self.children}
+            </div>
+        }
+    }
+}
+
+struct RsxChildrenHost {
+    include_extra: bool,
+}
+
+impl Render for RsxChildrenHost {
+    fn render(&mut self, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let include_extra = self.include_extra;
+        let children = inkpaper_ui::ChildrenFn::new(move |parent, cx| {
+            inkpaper_ui::mount_child(parent, text("First"), cx)?;
+            if include_extra {
+                inkpaper_ui::mount_child(parent, text("Second"), cx)?;
+            }
+            Ok(())
+        });
+
+        rsx! {
+            <div>
+                {RsxChildrenWrapper { children }}
+            </div>
+        }
+    }
+}
+
+#[test]
+fn rsx_mounts_generic_children_directly() {
+    let render = |include_extra| {
+        let mut runtime = TestRuntime::new(pool());
+        runtime
+            .create_root(move |_| RsxChildrenHost { include_extra })
+            .unwrap();
+        runtime.rebuild().unwrap();
+
+        (runtime.frame_node_count(), runtime.frame_text_bytes_used())
+    };
+
+    let (base_nodes, base_text) = render(false);
+    let (extra_nodes, extra_text) = render(true);
+
+    assert_eq!(base_text, "First".len());
+    assert_eq!(extra_nodes, base_nodes + 1);
+    assert_eq!(extra_text, base_text + "Second".len());
+}

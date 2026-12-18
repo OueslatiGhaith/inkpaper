@@ -4,9 +4,9 @@ use crate::{
     InkPaperApp, ReadingHistoryEntry,
     app::{Entry, ScreenInput, ScreenLifecycle, ScreenView, SideButton},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        page_number::{PageNumber, PageNumberProps},
-        recent_book_row::{RECENT_BOOK_ROW_HEIGHT, RecentBookRow, RecentBookRowProps},
+        header::{BackHeader, BatteryIndicator},
+        page_number::PageNumber,
+        recent_book_row::{RECENT_BOOK_ROW_HEIGHT, RecentBookRow},
     },
     paging,
 };
@@ -97,12 +97,12 @@ impl RenderOnce for RecentBookList<'_> {
             self.page,
             ROWS_PER_PAGE,
             move |(index, entry)| {
-                RecentBookRow::from(RecentBookRowProps {
-                    id: index,
-                    title: entry.display_title(),
-                    subtitle: entry.display_subtitle(),
-                    on_activate: on_entry,
-                })
+                RecentBookRow::builder()
+                    .id(index)
+                    .title(entry.display_title())
+                    .subtitle(entry.display_subtitle())
+                    .on_activate(on_entry)
+                    .build()
             },
         )
     }
@@ -147,16 +147,16 @@ impl ScreenView for RecentBooksRoute {
         app: &'a InkPaperApp,
         cx: &mut Context<'_, InkPaperApp>,
     ) -> AnyElement<'a> {
-        RecentBooksScreen::from(RecentBooksScreenProps {
-            entries: app.reading_history.entries(),
-            on_entry: cx.listener(InkPaperApp::activate_recent_book),
-            revision: app.reading_history.revision(),
-            page: app.reading_history.page(ROWS_PER_PAGE),
-            page_count: app.reading_history.page_count(ROWS_PER_PAGE),
-            error: app.reading_history.error(),
-            battery: app.battery_indicator,
-            on_back: cx.listener(InkPaperApp::activate_back),
-        })
-        .into_any_element()
+        RecentBooksScreen::builder()
+            .entries(app.reading_history.entries())
+            .on_entry(cx.listener(InkPaperApp::activate_recent_book))
+            .revision(app.reading_history.revision())
+            .page(app.reading_history.page(ROWS_PER_PAGE))
+            .page_count(app.reading_history.page_count(ROWS_PER_PAGE))
+            .error(app.reading_history.error())
+            .battery(app.battery_indicator)
+            .on_back(cx.listener(InkPaperApp::activate_back))
+            .build()
+            .into_any_element()
     }
 }

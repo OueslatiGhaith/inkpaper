@@ -5,9 +5,9 @@ use crate::{
     ClockStatus, InkPaperApp,
     app::{Back, Entry, Exit, ScreenInput, ScreenLifecycle, ScreenView},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        option_picker::{OptionPicker, OptionPickerProps},
-        settings_row::{ListRow, ListRowProps, SettingsValueRow, SettingsValueRowProps},
+        header::{BackHeader, BatteryIndicator},
+        option_picker::OptionPicker,
+        settings_row::{ListRow, SettingsValueRow},
     },
     resume::ResumeLimit,
 };
@@ -59,31 +59,23 @@ impl RenderOnce for SettingsScreen<'_> {
                     <ListRow
                         id={("settings-text", 0)}
                         label="Text Settings"
-                        depth={0}
-                        selected={false}
-                        chevron={true}
-                        on_activate={Some(self.on_text)}
+                        chevron
+                        on_activate={self.on_text}
                     />
 
                     <ListRow
                         id={("settings-clock", 0)}
                         label="Clock"
-                        depth={0}
-                        selected={false}
-                        chevron={true}
-                        on_activate={Some(self.on_clock)}
+                        chevron
+                        on_activate={self.on_clock}
                     />
 
-                    {#if let Some(row) = self.dictionary}
-                        {row}
-                    {/if}
+                    {self.dictionary}
 
                     {self.resume}
                 </div>
 
-                {#if let Some(picker) = self.picker}
-                    {picker}
-                {/if}
+                {self.picker}
             </div>
         }
     }
@@ -202,44 +194,42 @@ impl Render for SettingsView {
         });
 
         let dictionary = dictionary.map(|name| {
-            SettingsValueRow::from(SettingsValueRowProps {
-                id: ("settings-dictionary", 0),
-                label: "Dictionary".into(),
-                value: name.into(),
-                selected: false,
-                on_activate: Some(cx.listener(Self::activate_dictionary_row)),
-            })
+            SettingsValueRow::builder()
+                .id(("settings-dictionary", 0))
+                .label("Dictionary")
+                .value(name)
+                .on_activate(cx.listener(Self::activate_dictionary_row))
+                .build()
         });
 
         // like crosspoint's, a book read before sleep opens again at boot
-        let resume = SettingsValueRow::from(SettingsValueRowProps {
-            id: ("settings-resume", 0),
-            label: "Reopen Book on Wake".into(),
-            value: resume.label().into(),
-            selected: false,
-            on_activate: Some(cx.listener(Self::activate_resume_row)),
-        });
+        let resume = SettingsValueRow::builder()
+            .id(("settings-resume", 0))
+            .label("Reopen Book on Wake")
+            .value(resume.label())
+            .on_activate(cx.listener(Self::activate_resume_row))
+            .build();
 
         let picker = picker.map(|(title, options, selected)| {
-            OptionPicker::from(OptionPickerProps {
-                title,
-                options,
-                selected: Some(selected),
-                on_option: cx.listener(Self::activate_option),
-                on_dismiss: cx.listener(Self::activate_dismiss_picker),
-            })
+            OptionPicker::builder()
+                .title(title)
+                .options(options)
+                .selected(selected)
+                .on_option(cx.listener(Self::activate_option))
+                .on_dismiss(cx.listener(Self::activate_dismiss_picker))
+                .build()
         });
 
-        SettingsScreen::from(SettingsScreenProps {
-            battery: app.battery_indicator,
-            clock: app.local_clock(cx),
-            dictionary,
-            resume,
-            picker,
-            on_back: cx.listener(Self::activate_back),
-            on_clock: cx.listener(Self::activate_clock),
-            on_text: cx.listener(Self::activate_text),
-        })
+        SettingsScreen::builder()
+            .battery(app.battery_indicator)
+            .clock(app.local_clock(cx))
+            .dictionary(dictionary)
+            .resume(resume)
+            .picker(picker)
+            .on_back(cx.listener(Self::activate_back))
+            .on_clock(cx.listener(Self::activate_clock))
+            .on_text(cx.listener(Self::activate_text))
+            .build()
     }
 }
 

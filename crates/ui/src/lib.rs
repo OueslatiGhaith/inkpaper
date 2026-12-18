@@ -82,7 +82,8 @@ pub use ttf::*;
 pub mod prelude {
     pub use crate::{
         ActivateEvent, AffineTransform, AppContext, Canvas, CanvasPainter, Children, Color,
-        ComponentChildren, ComponentSlot, ConditionalElementExt, Context, DamageRegion, Div,
+        Component, ComponentChildren, ComponentSlot, ConditionalElementExt, Context, DamageRegion,
+        Div,
         Either, Element, ElementId, EmptySlot, Entity, EventEmitter, EventHit, EventTarget,
         FillRule,
         FontFamilyId, FontId, FontResources, FontStyle, FontWeight, FrameBuildError, FramePhase,

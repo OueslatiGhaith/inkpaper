@@ -1,0 +1,5 @@
+error: `#[prop(optional)]` requires an `Option<T>` field
+ --> tests/ui/component/fail/optional_non_option.rs:6:15
+  |
+6 |     selected: bool,
+  |               ^^^^

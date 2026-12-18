@@ -52,8 +52,11 @@ pub(crate) struct Slider {
     id: &'static str,
     /// Knob position from 0 to 100.
     value: u8,
+    #[prop(optional)]
     on_decrease: Option<Listener<ActivateEvent>>,
+    #[prop(optional)]
     on_increase: Option<Listener<ActivateEvent>>,
+    #[prop(optional)]
     on_scrub: Option<Listener<SliderScrubEvent>>,
 }
 
@@ -96,24 +99,20 @@ impl RenderOnce for Slider {
 }
 
 #[component]
-struct SliderButton {
+fn SliderButton(
     id: (&'static str, u8),
     label: &'static str,
-    on_activate: Option<Listener<ActivateEvent>>,
-}
-
-impl RenderOnce for SliderButton {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        rsx! {
-            <div
-                id={self.id}
-                on:activate={self.on_activate}
-                class="w-14 h-14 flex items-center justify-center"
-            >
-                <text class="text-xl text-center">
-                    {self.label}
-                </text>
-            </div>
-        }
+    #[prop(optional)] on_activate: Option<Listener<ActivateEvent>>,
+) -> impl IntoElement {
+    rsx! {
+        <div
+            id={id}
+            on:activate={on_activate}
+            class="w-14 h-14 flex items-center justify-center"
+        >
+            <text class="text-xl text-center">
+                {label}
+            </text>
+        </div>
     }
 }

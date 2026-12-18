@@ -1,0 +1,13 @@
+error[E0277]: missing required prop `selected` on `Row<'_>`
+  --> tests/ui/component/fail/missing_required_prop.rs:10:46
+   |
+10 |     let _ = Row::builder().label("Settings").build();
+   |                                              ^^^^^ add `selected` before building `Row<'_>`
+   |
+   = help: the trait `inkpaper_ui::PropProvided<Row<'_>, selected>` is not implemented for `inkpaper_ui::PropUnset`
+note: required by a bound in `__RowBuilder::<'a, __InkPaperProp0, __InkPaperProp1>::build`
+  --> tests/ui/component/fail/missing_required_prop.rs:3:1
+   |
+ 3 | #[component]
+   | ^^^^^^^^^^^^ required by this bound in `__RowBuilder::<'a, __InkPaperProp0, __InkPaperProp1>::build`
+   = note: this error originates in the attribute macro `component` (in Nightly builds, run with -Z macro-backtrace for more info)

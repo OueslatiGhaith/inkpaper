@@ -257,23 +257,10 @@ fn rsx_supports_image_filters() {
     assert_into_element(tree);
 }
 
+#[component]
 struct TestCard<'a> {
     title: &'a str,
     width: Pixels,
-}
-
-struct TestCardProps<'a> {
-    title: &'a str,
-    width: Pixels,
-}
-
-impl<'a> From<TestCardProps<'a>> for TestCard<'a> {
-    fn from(props: TestCardProps<'a>) -> Self {
-        Self {
-            title: props.title,
-            width: props.width,
-        }
-    }
 }
 
 impl RenderOnce for TestCard<'_> {
@@ -292,6 +279,34 @@ fn rsx_supports_custom_components() {
             title={title}
             width={width}
         />
+    };
+
+    assert_into_element(tree);
+}
+
+#[component]
+struct ShorthandCard<'a> {
+    title: &'a str,
+    #[prop(default)]
+    selected: bool,
+    #[prop(default)]
+    chevron: bool,
+}
+
+impl RenderOnce for ShorthandCard<'_> {
+    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
+        let _ = (self.selected, self.chevron);
+        div().child(self.title)
+    }
+}
+
+#[test]
+fn rsx_supports_component_prop_shorthands() {
+    let title = "Settings";
+    let selected = true;
+
+    let tree = rsx! {
+        <ShorthandCard {title} {selected} chevron />
     };
 
     assert_into_element(tree);
@@ -567,29 +582,10 @@ fn rsx_keyed_each_supports_interactive_root() {
     assert_into_element(tree);
 }
 
+#[component]
 struct TestPanel<C = NoChildren> {
+    #[children]
     children: C,
-}
-
-struct TestPanelProps {}
-
-impl From<TestPanelProps> for TestPanel<NoChildren> {
-    fn from(_: TestPanelProps) -> Self {
-        Self {
-            children: NoChildren,
-        }
-    }
-}
-
-impl<C> ComponentChildren<C> for TestPanel<NoChildren>
-where
-    C: Children,
-{
-    type WithChildren = TestPanel<C>;
-
-    fn with_children(self, children: C) -> Self::WithChildren {
-        TestPanel { children }
-    }
 }
 
 impl<C> RenderOnce for TestPanel<C>
@@ -597,7 +593,11 @@ where
     C: Children,
 {
     fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        div().p(px(2)).child_sequence(self.children)
+        rsx! {
+            <div class="p-2">
+                {self.children}
+            </div>
+        }
     }
 }
 

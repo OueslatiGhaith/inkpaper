@@ -65,11 +65,97 @@ impl<T> ComponentSlot<T> {
     }
 }
 
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a component",
+    label = "add `#[component]` to `{Self}` or implement `Component`"
+)]
+pub trait Component: Sized {
+    type Builder;
+
+    fn builder() -> Self::Builder;
+}
+
+#[doc(hidden)]
+pub struct PropUnset;
+
+#[doc(hidden)]
+#[repr(transparent)]
+pub struct PropSet<T>(pub T);
+
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "missing required prop `{Prop}` on `{Component}`",
+    label = "add `{Prop}` before building `{Component}`"
+)]
+pub trait PropProvided<Component, Prop> {
+    type Value;
+
+    fn into_prop_value(self) -> Self::Value;
+}
+
+impl<Component, Prop, T> PropProvided<Component, Prop> for PropSet<T> {
+    type Value = T;
+
+    #[inline(always)]
+    fn into_prop_value(self) -> Self::Value {
+        self.0
+    }
+}
+
+#[doc(hidden)]
+pub trait OptionalChildren {
+    type Children;
+
+    fn into_children(self) -> Self::Children;
+}
+
+impl OptionalChildren for PropUnset {
+    type Children = crate::NoChildren;
+
+    #[inline(always)]
+    fn into_children(self) -> Self::Children {
+        crate::NoChildren
+    }
+}
+
+impl<C> OptionalChildren for PropSet<C> {
+    type Children = C;
+
+    #[inline(always)]
+    fn into_children(self) -> Self::Children {
+        self.0
+    }
+}
+
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "missing required children on `{Component}`",
+    label = "pass children to `{Component}` before building"
+)]
+pub trait RequiredChildren<Component> {
+    type Children;
+
+    fn into_children(self) -> Self::Children;
+}
+
+impl<Component, C> RequiredChildren<Component> for PropSet<C> {
+    type Children = C;
+
+    #[inline(always)]
+    fn into_children(self) -> Self::Children {
+        self.0
+    }
+}
+
+#[diagnostic::on_unimplemented(
+    message = "this component does not accept children",
+    label = "add a `#[children]` field to the component or make the tag self-closing"
+)]
 pub trait ComponentChildren<C>: Sized
 where
     C: Children,
 {
-    type WithChildren: IntoElement;
+    type WithChildren;
 
     fn with_children(self, children: C) -> Self::WithChildren;
 }
@@ -103,19 +189,6 @@ where
         match self {
             Either::Left(left) => left.style_mut(),
             Either::Right(right) => right.style_mut(),
-        }
-    }
-}
-
-impl<L, R> Children for Either<L, R>
-where
-    L: Children,
-    R: Children,
-{
-    fn mount_children(self, parent: NodeId, cx: &mut MountCx<'_>) -> Result<(), MountError> {
-        match self {
-            Either::Left(left) => left.mount_children(parent, cx),
-            Either::Right(right) => right.mount_children(parent, cx),
         }
     }
 }

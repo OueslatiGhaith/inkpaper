@@ -11,6 +11,7 @@ const CARD_INSET: i32 = 6;
 pub(crate) struct OptionPicker<'a> {
     title: &'a str,
     options: Vec<String>,
+    #[prop(optional)]
     selected: Option<usize>,
     on_option: Listener<ActivateEvent>,
     on_dismiss: Listener<ActivateEvent>,
@@ -31,12 +32,12 @@ impl RenderOnce for OptionPicker<'_> {
             .into_iter()
             .enumerate()
             .map(move |(index, label)| {
-                OptionRow::from(OptionRowProps {
-                    index,
-                    label,
-                    selected: selected == Some(index),
-                    on_option,
-                })
+                OptionRow::builder()
+                    .index(index)
+                    .label(label)
+                    .selected(selected == Some(index))
+                    .on_option(on_option)
+                    .build()
             });
         let options = div().w_full().flex().flex_col().children(options);
 
@@ -67,35 +68,31 @@ impl RenderOnce for OptionPicker<'_> {
 }
 
 #[component]
-struct OptionRow {
+fn OptionRow(
     index: usize,
     label: String,
     selected: bool,
     on_option: Listener<ActivateEvent>,
-}
+) -> impl IntoElement {
+    let (background, ink) = if selected {
+        (Color::BLACK, Color::WHITE)
+    } else {
+        (Color::WHITE, Color::BLACK)
+    };
 
-impl RenderOnce for OptionRow {
-    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
-        let (background, ink) = if self.selected {
-            (Color::BLACK, Color::WHITE)
-        } else {
-            (Color::WHITE, Color::BLACK)
-        };
+    rsx! {
+        <div
+            id={("option-picker-option", index)}
+            on:activate={on_option}
+            class="w-full h-14 relative"
+        >
+            <div class="absolute left-2 top-1 w-[420px] h-12 rounded-sm bg-{background}" />
 
-        rsx! {
-            <div
-                id={("option-picker-option", self.index)}
-                on:activate={self.on_option}
-                class="w-full h-14 relative"
-            >
-                <div class="absolute left-2 top-1 w-[420px] h-12 rounded-sm bg-{background}" />
-
-                <div class="absolute left-4 top-0 w-[404px] h-14 flex items-center">
-                    <text class="text-xl text-{color:ink} no-wrap max-lines-1 text-ellipsis">
-                        {self.label}
-                    </text>
-                </div>
+            <div class="absolute left-4 top-0 w-[404px] h-14 flex items-center">
+                <text class="text-xl text-{color:ink} no-wrap max-lines-1 text-ellipsis">
+                    {label}
+                </text>
             </div>
-        }
+        </div>
     }
 }
