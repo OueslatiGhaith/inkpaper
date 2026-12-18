@@ -102,11 +102,60 @@ impl<Component, Prop, T> PropProvided<Component, Prop> for PropSet<T> {
     }
 }
 
+#[doc(hidden)]
+pub trait OptionalChildren {
+    type Children;
+
+    fn into_children(self) -> Self::Children;
+}
+
+impl OptionalChildren for PropUnset {
+    type Children = crate::NoChildren;
+
+    #[inline(always)]
+    fn into_children(self) -> Self::Children {
+        crate::NoChildren
+    }
+}
+
+impl<C> OptionalChildren for PropSet<C> {
+    type Children = C;
+
+    #[inline(always)]
+    fn into_children(self) -> Self::Children {
+        self.0
+    }
+}
+
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "missing required children on `{Component}`",
+    label = "pass children to `{Component}` before building"
+)]
+pub trait RequiredChildren<Component> {
+    type Children;
+
+    fn into_children(self) -> Self::Children;
+}
+
+impl<Component, C> RequiredChildren<Component> for PropSet<C> {
+    type Children = C;
+
+    #[inline(always)]
+    fn into_children(self) -> Self::Children {
+        self.0
+    }
+}
+
+#[diagnostic::on_unimplemented(
+    message = "this component does not accept children",
+    label = "add a `#[children]` field to the component or make the tag self-closing"
+)]
 pub trait ComponentChildren<C>: Sized
 where
     C: Children,
 {
-    type WithChildren: IntoElement;
+    type WithChildren;
 
     fn with_children(self, children: C) -> Self::WithChildren;
 }

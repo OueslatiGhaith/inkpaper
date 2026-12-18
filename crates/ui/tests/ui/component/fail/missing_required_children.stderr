@@ -1,0 +1,16 @@
+error[E0599]: the method `build` exists for struct `__ModalBuilder<inkpaper_ui::PropUnset>`, but its trait bounds were not satisfied
+  --> tests/ui/component/fail/missing_required_children.rs:19:10
+   |
+ 3 | #[component]
+   | ------------ method `build` not found for this struct
+...
+19 |         <Modal />
+   |          ^^^^^ method cannot be called on `__ModalBuilder<inkpaper_ui::PropUnset>` due to unsatisfied trait bounds
+   |
+  ::: src/element/composition.rs
+   |
+   | pub struct PropUnset;
+   | -------------------- doesn't satisfy `_: RequiredChildren<Modal>`
+   |
+   = note: the following trait bounds were not satisfied:
+           `inkpaper_ui::PropUnset: inkpaper_ui::RequiredChildren<__Modal_component::Modal>`

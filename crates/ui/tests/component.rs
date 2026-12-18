@@ -182,6 +182,96 @@ fn prop_default_expression_is_evaluated_lazily() {
     assert_eq!(DEFAULT_EVALS.load(Ordering::Relaxed), 1);
 }
 
+#[component]
+struct Card<'a, C: Children = NoChildren> {
+    title: &'a str,
+    #[prop(default)]
+    bordered: bool,
+    #[children]
+    children: C,
+}
+
+impl<C: Children> RenderOnce for Card<'_, C> {
+    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
+        let _ = self.bordered;
+        rsx! {
+            <div class="p-4">
+                <text>{self.title}</text>
+                {self.children}
+            </div>
+        }
+    }
+}
+
+#[component]
+struct Modal<C>
+where
+    C: Children,
+{
+    #[children(required)]
+    body: C,
+}
+
+impl<C: Children> RenderOnce for Modal<C> {
+    fn render(self, _: &AppContext<'_>) -> impl IntoElement {
+        rsx! {
+            <div class="p-4">
+                {self.body}
+            </div>
+        }
+    }
+}
+
+struct ChildrenHost {
+    with_body: bool,
+}
+
+impl Render for ChildrenHost {
+    fn render(&mut self, _: &mut Context<'_, Self>) -> impl IntoElement {
+        let with_body = self.with_body;
+
+        rsx! {
+            <Modal>
+                {#if with_body}
+                    <Card title="Notes" bordered>
+                        <text>"Line 1"</text>
+                        <text>"Line 2"</text>
+                    </Card>
+                {:else}
+                    <Card title="Notes" />
+                {/if}
+            </Modal>
+        }
+    }
+}
+
+#[test]
+fn component_children_and_required_children_mount_in_rsx_and_builder() {
+    let render = |with_body| {
+        let mut runtime = TestRuntime::new(pool());
+        runtime
+            .create_root(move |_| ChildrenHost { with_body })
+            .unwrap();
+        runtime.rebuild().unwrap();
+
+        (runtime.frame_node_count(), runtime.frame_text_bytes_used())
+    };
+
+    let (empty_nodes, empty_text) = render(false);
+    let (body_nodes, body_text) = render(true);
+
+    assert_eq!(empty_text, "Notes".len());
+    assert_eq!(body_nodes, empty_nodes + 2);
+    assert_eq!(body_text, empty_text + "Line 1".len() + "Line 2".len());
+
+    // plain Rust builder setter also accepts any `Children`
+    let card = Card::builder()
+        .title("Builder")
+        .children(text("Child"))
+        .build();
+    let _ = card;
+}
+
 /// a pool large enough for this file's runtimes, over leaked memory
 fn pool() -> inkpaper_ui::Pool {
     inkpaper_ui::Pool::new(Box::leak(Box::<[u8]>::new_uninit_slice(256 * 1024)))

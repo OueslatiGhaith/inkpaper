@@ -1,0 +1,12 @@
+error[E0277]: this component does not accept children
+  --> tests/ui/component/fail/children_not_accepted.rs:14:10
+   |
+14 |         <Leaf>
+   |          ^^^^ add a `#[children]` field to the component or make the tag self-closing
+   |
+help: the trait `ComponentChildren<_>` is not implemented for `__LeafBuilder`
+  --> tests/ui/component/fail/children_not_accepted.rs:3:1
+   |
+ 3 | #[component]
+   | ^^^^^^^^^^^^
+   = note: this error originates in the attribute macro `component` (in Nightly builds, run with -Z macro-backtrace for more info)

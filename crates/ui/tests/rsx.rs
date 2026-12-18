@@ -582,37 +582,10 @@ fn rsx_keyed_each_supports_interactive_root() {
     assert_into_element(tree);
 }
 
+#[component]
 struct TestPanel<C = NoChildren> {
+    #[children]
     children: C,
-}
-
-struct TestPanelBuilder;
-
-impl TestPanelBuilder {
-    fn build(self) -> TestPanel<NoChildren> {
-        TestPanel {
-            children: NoChildren,
-        }
-    }
-}
-
-impl Component for TestPanel<NoChildren> {
-    type Builder = TestPanelBuilder;
-
-    fn builder() -> Self::Builder {
-        TestPanelBuilder
-    }
-}
-
-impl<C> ComponentChildren<C> for TestPanel<NoChildren>
-where
-    C: Children,
-{
-    type WithChildren = TestPanel<C>;
-
-    fn with_children(self, children: C) -> Self::WithChildren {
-        TestPanel { children }
-    }
 }
 
 impl<C> RenderOnce for TestPanel<C>

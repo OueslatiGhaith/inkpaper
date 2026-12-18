@@ -45,14 +45,13 @@ pub(super) fn expand_component(
         builder = quote! { #builder.#name(#value) };
     }
 
-    let component = quote_spanned! { name_span => #builder.build() };
-
-    match children {
-        Some(children) => {
-            Ok(quote! { ::inkpaper_ui::ComponentChildren::with_children(#component, #children) })
-        }
-        None => Ok(component),
+    if let Some(children) = children {
+        builder = quote_spanned! { name_span =>
+            ::inkpaper_ui::ComponentChildren::with_children(#builder, #children)
+        };
     }
+
+    Ok(quote_spanned! { name_span => #builder.build() })
 }
 
 fn parse_component_path(element: &RsxElement) -> syn::Result<Path> {
