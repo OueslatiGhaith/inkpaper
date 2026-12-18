@@ -91,10 +91,8 @@ impl RenderOnce for ReaderMenu {
                         <ListRow
                             id={("reader-menu-select-chapter", 0)}
                             label="Select Chapter"
-                            depth={0}
-                            selected={false}
-                            chevron={true}
-                            on_activate={Some(self.on_select_chapter)}
+                            chevron
+                            on_activate={self.on_select_chapter}
                         />
 
                         // like crosspoint, only on pages with links
@@ -102,10 +100,8 @@ impl RenderOnce for ReaderMenu {
                             <ListRow
                                 id={("reader-menu-links", 0)}
                                 label="Links and footnotes"
-                                depth={0}
-                                selected={false}
-                                chevron={true}
-                                on_activate={Some(self.on_links)}
+                                chevron
+                                on_activate={self.on_links}
                             />
                         {/if}
                     </div>
@@ -313,7 +309,6 @@ impl Render for ReaderDrawer {
                 OptionPicker::builder()
                     .title("Links and footnotes")
                     .options(links)
-                    .selected(None)
                     .on_option(cx.listener(Self::activate_option))
                     .on_dismiss(cx.listener(Self::activate_dismiss_picker))
                     .build(),

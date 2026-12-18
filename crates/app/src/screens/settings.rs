@@ -59,31 +59,23 @@ impl RenderOnce for SettingsScreen<'_> {
                     <ListRow
                         id={("settings-text", 0)}
                         label="Text Settings"
-                        depth={0}
-                        selected={false}
-                        chevron={true}
-                        on_activate={Some(self.on_text)}
+                        chevron
+                        on_activate={self.on_text}
                     />
 
                     <ListRow
                         id={("settings-clock", 0)}
                         label="Clock"
-                        depth={0}
-                        selected={false}
-                        chevron={true}
-                        on_activate={Some(self.on_clock)}
+                        chevron
+                        on_activate={self.on_clock}
                     />
 
-                    {#if let Some(row) = self.dictionary}
-                        {row}
-                    {/if}
+                    {self.dictionary}
 
                     {self.resume}
                 </div>
 
-                {#if let Some(picker) = self.picker}
-                    {picker}
-                {/if}
+                {self.picker}
             </div>
         }
     }
@@ -204,27 +196,25 @@ impl Render for SettingsView {
         let dictionary = dictionary.map(|name| {
             SettingsValueRow::builder()
                 .id(("settings-dictionary", 0))
-                .label("Dictionary".into())
-                .value(name.into())
-                .selected(false)
-                .on_activate(Some(cx.listener(Self::activate_dictionary_row)))
+                .label("Dictionary")
+                .value(name)
+                .on_activate(cx.listener(Self::activate_dictionary_row))
                 .build()
         });
 
         // like crosspoint's, a book read before sleep opens again at boot
         let resume = SettingsValueRow::builder()
             .id(("settings-resume", 0))
-            .label("Reopen Book on Wake".into())
-            .value(resume.label().into())
-            .selected(false)
-            .on_activate(Some(cx.listener(Self::activate_resume_row)))
+            .label("Reopen Book on Wake")
+            .value(resume.label())
+            .on_activate(cx.listener(Self::activate_resume_row))
             .build();
 
         let picker = picker.map(|(title, options, selected)| {
             OptionPicker::builder()
                 .title(title)
                 .options(options)
-                .selected(Some(selected))
+                .selected(selected)
                 .on_option(cx.listener(Self::activate_option))
                 .on_dismiss(cx.listener(Self::activate_dismiss_picker))
                 .build()

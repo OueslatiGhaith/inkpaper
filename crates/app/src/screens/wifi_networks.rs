@@ -163,9 +163,6 @@ impl RenderOnce for WifiNetworksScreen<'_> {
                     <ListRow
                         id={("wifi-scan", 0)}
                         label="Scan Again"
-                        depth={0}
-                        selected={false}
-                        chevron={false}
                         on_activate={on_scan}
                     />
                 </div>
@@ -179,9 +176,7 @@ impl RenderOnce for WifiNetworksScreen<'_> {
                     />
                 </div>
 
-                {#if let Some(menu) = menu}
-                    {menu}
-                {/if}
+                {menu}
             </div>
         }
     }
@@ -204,10 +199,9 @@ impl RenderOnce for NetworkList<'_> {
         let rows = self.rows.into_iter().map(move |row| {
             let item = SettingsValueRow::builder()
                 .id(("wifi-network", row.index))
-                .label(row.ssid.into())
-                .value(row.value.into())
-                .selected(false)
-                .on_activate(Some(on_network))
+                .label(row.ssid)
+                .value(row.value)
+                .on_activate(on_network)
                 .build();
 
             // only saved networks have a menu

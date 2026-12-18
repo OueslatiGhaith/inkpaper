@@ -109,8 +109,7 @@ impl RenderOnce for TocList<'_> {
                     .label(entry.label())
                     .depth(entry.depth())
                     .selected(current == Some(index))
-                    .chevron(false)
-                    .on_activate(Some(on_entry))
+                    .on_activate(on_entry)
                     .build()
             },
         )

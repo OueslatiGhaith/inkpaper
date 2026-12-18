@@ -158,7 +158,7 @@ fn setting_row(
         {#match row}
             {:case TextSettingsRow::Setting(setting) if setting.is_toggle()}
                 <SettingsToggleRow
-                    id={id}
+                    {id}
                     label={setting.screen_label()}
                     on={setting.is_on(text)}
                     on_activate={on_row}
@@ -166,29 +166,26 @@ fn setting_row(
 
             {:case TextSettingsRow::Font { font, name }}
                 <SettingsValueRow
-                    id={id}
-                    label={name.into()}
-                    value={selected(font == text.font()).into()}
-                    selected={false}
-                    on_activate={Some(on_row)}
+                    {id}
+                    label={name}
+                    value={selected(font == text.font())}
+                    on_activate={on_row}
                 />
 
             {:case TextSettingsRow::Size(size)}
                 <SettingsValueRow
-                    id={id}
-                    label={format!("{size}").into()}
-                    value={selected(size == text.font_size()).into()}
-                    selected={false}
-                    on_activate={Some(on_row)}
+                    {id}
+                    label={format!("{size}")}
+                    value={selected(size == text.font_size())}
+                    on_activate={on_row}
                 />
 
             {:case TextSettingsRow::Setting(setting)}
                 <SettingsValueRow
-                    id={id}
-                    label={setting.screen_label().into()}
-                    value={setting.value(text).into()}
-                    selected={false}
-                    on_activate={Some(on_row)}
+                    {id}
+                    label={setting.screen_label()}
+                    value={setting.value(text)}
+                    on_activate={on_row}
                 />
         {/match}
     }

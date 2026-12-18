@@ -52,8 +52,11 @@ pub(crate) struct Slider {
     id: &'static str,
     /// Knob position from 0 to 100.
     value: u8,
+    #[prop(optional)]
     on_decrease: Option<Listener<ActivateEvent>>,
+    #[prop(optional)]
     on_increase: Option<Listener<ActivateEvent>>,
+    #[prop(optional)]
     on_scrub: Option<Listener<SliderScrubEvent>>,
 }
 
@@ -99,6 +102,7 @@ impl RenderOnce for Slider {
 struct SliderButton {
     id: (&'static str, u8),
     label: &'static str,
+    #[prop(optional)]
     on_activate: Option<Listener<ActivateEvent>>,
 }
 

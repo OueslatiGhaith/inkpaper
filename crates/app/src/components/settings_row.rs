@@ -19,9 +19,13 @@ pub(crate) struct ListRow<'a> {
     id: (&'static str, usize),
     label: &'a str,
     /// Nesting level; each level indents the label by 16 px.
+    #[prop(default)]
     depth: u8,
+    #[prop(default)]
     selected: bool,
+    #[prop(default)]
     chevron: bool,
+    #[prop(optional)]
     on_activate: Option<Listener<ActivateEvent>>,
 }
 
@@ -63,9 +67,13 @@ impl RenderOnce for ListRow<'_> {
 #[component]
 pub(crate) struct SettingsValueRow<'a> {
     id: (&'static str, usize),
+    #[prop(into)]
     label: TextContent<'a>,
+    #[prop(into)]
     value: TextContent<'a>,
+    #[prop(default)]
     selected: bool,
+    #[prop(optional)]
     on_activate: Option<Listener<ActivateEvent>>,
 }
 

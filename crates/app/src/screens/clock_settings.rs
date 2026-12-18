@@ -51,18 +51,14 @@ impl RenderOnce for ClockSettingsScreen<'_> {
                 <div class="absolute left-0 top-[286px] w-[480px] flex flex-col">
                     <SettingsValueRow
                         id={("clock-wifi", 0)}
-                        label={"WiFi Network".into()}
-                        value={self.network.unwrap_or("Not connected").into()}
-                        selected={false}
-                        on_activate={Some(self.on_wifi)}
+                        label="WiFi Network"
+                        value={self.network.unwrap_or("Not connected")}
+                        on_activate={self.on_wifi}
                     />
 
                     <ListRow
                         id={("clock-sync", 0)}
                         label="Sync Clock"
-                        depth={0}
-                        selected={false}
-                        chevron={false}
                         on_activate={on_sync}
                     />
                 </div>
@@ -165,9 +161,9 @@ impl Render for TimezoneView {
                     <Slider
                         id="clock-timezone"
                         value={utc_offset.slider_value()}
-                        on_decrease={Some(on_decrease)}
-                        on_increase={Some(on_increase)}
-                        on_scrub={Some(on_scrub)}
+                        {on_decrease}
+                        {on_increase}
+                        {on_scrub}
                     />
                 </div>
             </div>

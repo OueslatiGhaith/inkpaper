@@ -11,6 +11,7 @@ const CARD_INSET: i32 = 6;
 pub(crate) struct OptionPicker<'a> {
     title: &'a str,
     options: Vec<String>,
+    #[prop(optional)]
     selected: Option<usize>,
     on_option: Listener<ActivateEvent>,
     on_dismiss: Listener<ActivateEvent>,

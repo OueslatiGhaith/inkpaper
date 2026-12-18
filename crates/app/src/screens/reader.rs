@@ -120,9 +120,7 @@ impl RenderOnce for ReaderScreen<'_> {
                         battery={self.battery}
                     />
 
-                    {#if let Some(definition) = self.definition}
-                        {definition}
-                    {/if}
+                    {self.definition}
 
                     {#if self.menu_open}
                         // taps above the drawer close it. The drawer is its own entity

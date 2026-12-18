@@ -239,9 +239,9 @@ impl Render for FrontlightPanel {
                 <Slider
                     id="control-center-brightness"
                     value={setting.brightness()}
-                    on_decrease={Some(on_decrease_brightness)}
-                    on_increase={Some(on_increase_brightness)}
-                    on_scrub={Some(on_scrub_brightness)}
+                    on_decrease={on_decrease_brightness}
+                    on_increase={on_increase_brightness}
+                    on_scrub={on_scrub_brightness}
                 />
 
                 <div class="h-4" />
@@ -258,9 +258,9 @@ impl Render for FrontlightPanel {
                 <Slider
                     id="control-center-warmth"
                     value={setting.warmth()}
-                    on_decrease={Some(on_decrease_warmth)}
-                    on_increase={Some(on_increase_warmth)}
-                    on_scrub={Some(on_scrub_warmth)}
+                    on_decrease={on_decrease_warmth}
+                    on_increase={on_increase_warmth}
+                    on_scrub={on_scrub_warmth}
                 />
 
                 // takeTop(..., spaceLg) + final screen.spacer(spaceLg).
