@@ -1,6 +1,6 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Attribute, Field, Fields, GenericParam, Ident, ItemStruct, Type};
+use syn::{Field, Fields, GenericParam, Ident, ItemStruct, Type};
 
 struct PropField<'a> {
     ident: &'a Ident,
@@ -16,7 +16,6 @@ pub(crate) fn expand_component(input: TokenStream) -> syn::Result<TokenStream> {
     let visibility = &component.vis;
     let generics = &component.generics;
 
-    let props_ident = format_ident!("{}Props", ident, span = ident.span());
     let builder_ident = format_ident!("__{}Builder", ident, span = ident.span());
     let props_mod = format_ident!("__{}_props", ident, span = ident.span());
 
@@ -52,8 +51,6 @@ pub(crate) fn expand_component(input: TokenStream) -> syn::Result<TokenStream> {
             ));
         }
     };
-
-    let legacy_props = expand_legacy_props(&component, &props_ident, is_unit);
 
     let (base_params, base_args) = split_base_generics(&generics.params);
 
@@ -206,8 +203,6 @@ pub(crate) fn expand_component(input: TokenStream) -> syn::Result<TokenStream> {
     Ok(quote! {
         #component
 
-        #legacy_props
-
         #props_mod_item
 
         #[doc(hidden)]
@@ -308,79 +303,6 @@ fn angle_brackets(items: impl IntoIterator<Item = TokenStream>) -> TokenStream {
     } else {
         quote! { < #( #items ),* > }
     }
-}
-
-fn expand_legacy_props(
-    component: &ItemStruct,
-    props_ident: &Ident,
-    is_unit: bool,
-) -> TokenStream {
-    let ident = &component.ident;
-    let visibility = &component.vis;
-    let generics = &component.generics;
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
-
-    let (props_fields, props_binding, construction) = if is_unit {
-        (TokenStream::new(), quote! { _props }, quote! { Self })
-    } else {
-        let Fields::Named(fields) = &component.fields else {
-            unreachable!();
-        };
-
-        let props_fields = fields.named.iter().map(|field| {
-            let ident = field
-                .ident
-                .as_ref()
-                .expect("named component field must have an identifier");
-            let ty = &field.ty;
-            let attrs = conditional_attributes(field);
-
-            quote! {
-                #( #attrs )*
-                pub #ident: #ty,
-            }
-        });
-
-        let assignments = fields.named.iter().map(|field| {
-            let ident = field
-                .ident
-                .as_ref()
-                .expect("named component field must have an identifier");
-            let attrs = conditional_attributes(field);
-
-            quote! {
-                #( #attrs )*
-                #ident: props.#ident,
-            }
-        });
-
-        (
-            quote! { #( #props_fields )* },
-            quote! { props },
-            quote! { Self { #( #assignments )* } },
-        )
-    };
-
-    quote! {
-        #[doc(hidden)]
-        #visibility struct #props_ident #generics {
-            #props_fields
-        }
-
-        impl #impl_generics ::core::convert::From<#props_ident #ty_generics> for #ident #ty_generics
-        #where_clause
-        {
-            fn from(#props_binding: #props_ident #ty_generics) -> Self {
-                #construction
-            }
-        }
-    }
-}
-
-fn conditional_attributes(field: &Field) -> impl Iterator<Item = &Attribute> {
-    field.attrs.iter().filter(|attribute| {
-        attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr")
-    })
 }
 
 #[cfg(test)]

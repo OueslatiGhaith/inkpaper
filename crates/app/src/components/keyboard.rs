@@ -30,14 +30,14 @@ impl RenderOnce for Keyboard<'_> {
 
         let rows = rows.into_iter().map(move |row| {
             let keys = row.iter().map(move |&key| {
-                KeyButton::from(KeyButtonProps {
-                    key,
-                    label: label(key, layer, shift, submit_label),
-                    width: width(key),
-                    inverted: (key == Key::Shift && shift) || (key == Key::Submit && can_submit),
+                KeyButton::builder()
+                    .key(key)
+                    .label(label(key, layer, shift, submit_label))
+                    .width(width(key))
+                    .inverted((key == Key::Shift && shift) || (key == Key::Submit && can_submit))
                     // the submit key waits for enough text
-                    on_key: (key != Key::Submit || can_submit).then_some(on_key),
-                })
+                    .on_key((key != Key::Submit || can_submit).then_some(on_key))
+                    .build()
             });
 
             div()

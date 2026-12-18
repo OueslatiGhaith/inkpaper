@@ -31,12 +31,12 @@ impl RenderOnce for OptionPicker<'_> {
             .into_iter()
             .enumerate()
             .map(move |(index, label)| {
-                OptionRow::from(OptionRowProps {
-                    index,
-                    label,
-                    selected: selected == Some(index),
-                    on_option,
-                })
+                OptionRow::builder()
+                    .index(index)
+                    .label(label)
+                    .selected(selected == Some(index))
+                    .on_option(on_option)
+                    .build()
             });
         let options = div().w_full().flex().flex_col().children(options);
 

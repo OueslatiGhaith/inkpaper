@@ -4,7 +4,7 @@ use inkpaper_ui::prelude::*;
 
 use crate::{
     BatteryStatus,
-    components::icon::{Icon, IconKind, IconProps},
+    components::icon::{Icon, IconKind},
     system::BatteryState,
 };
 
@@ -92,7 +92,7 @@ impl Render for BatteryIndicator {
     fn render(&mut self, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let battery = self.battery.read(cx).get();
 
-        BatteryLabel::from(BatteryLabelProps { battery })
+        BatteryLabel::builder().battery(battery).build()
     }
 }
 

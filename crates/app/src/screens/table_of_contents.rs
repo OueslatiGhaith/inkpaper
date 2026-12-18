@@ -4,9 +4,9 @@ use crate::{
     InkPaperApp,
     app::{Entry, ScreenInput, ScreenLifecycle, ScreenView, SideButton},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        page_number::{PageNumber, PageNumberProps},
-        settings_row::{LIST_ROW_HEIGHT, ListRow, ListRowProps},
+        header::{BackHeader, BatteryIndicator},
+        page_number::PageNumber,
+        settings_row::{LIST_ROW_HEIGHT, ListRow},
     },
     paging,
     reader::{TableOfContents, TocEntry},
@@ -104,14 +104,14 @@ impl RenderOnce for TocList<'_> {
             self.page,
             ROWS_PER_PAGE,
             move |(index, entry)| {
-                ListRow::from(ListRowProps {
-                    id: ("toc-entry", index),
-                    label: entry.label(),
-                    depth: entry.depth(),
-                    selected: current == Some(index),
-                    chevron: false,
-                    on_activate: Some(on_entry),
-                })
+                ListRow::builder()
+                    .id(("toc-entry", index))
+                    .label(entry.label())
+                    .depth(entry.depth())
+                    .selected(current == Some(index))
+                    .chevron(false)
+                    .on_activate(Some(on_entry))
+                    .build()
             },
         )
     }
@@ -160,15 +160,15 @@ impl ScreenView for TableOfContentsRoute {
         app: &'a InkPaperApp,
         cx: &mut Context<'_, InkPaperApp>,
     ) -> AnyElement<'a> {
-        TableOfContentsScreen::from(TableOfContentsScreenProps {
-            toc: app.reader.table_of_contents(),
-            current: app.reader.current_toc_index(),
-            page: app.reader.toc_page(ROWS_PER_PAGE),
-            page_count: app.reader.toc_page_count(ROWS_PER_PAGE),
-            on_entry: cx.listener(InkPaperApp::activate_toc_entry),
-            battery: app.battery_indicator,
-            on_back: cx.listener(InkPaperApp::activate_back),
-        })
-        .into_any_element()
+        TableOfContentsScreen::builder()
+            .toc(app.reader.table_of_contents())
+            .current(app.reader.current_toc_index())
+            .page(app.reader.toc_page(ROWS_PER_PAGE))
+            .page_count(app.reader.toc_page_count(ROWS_PER_PAGE))
+            .on_entry(cx.listener(InkPaperApp::activate_toc_entry))
+            .battery(app.battery_indicator)
+            .on_back(cx.listener(InkPaperApp::activate_back))
+            .build()
+            .into_any_element()
     }
 }

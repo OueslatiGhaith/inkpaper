@@ -4,9 +4,9 @@ use crate::{
     InkPaperApp,
     app::{Entry, Exit, ScreenInput, ScreenLifecycle, ScreenView},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        keyboard::{Keyboard, KeyboardProps},
-        text_field::{TextField, TextFieldProps},
+        header::{BackHeader, BatteryIndicator},
+        keyboard::Keyboard,
+        text_field::TextField,
     },
     keyboard::{Key, Layer},
     wifi::{JoinStatus, PasswordEntry},
@@ -201,13 +201,13 @@ impl ScreenView for WifiPasswordRoute {
             return div().into_any_element();
         };
 
-        WifiPasswordScreen::from(WifiPasswordScreenProps {
-            ssid: entry.ssid(),
-            battery: app.battery_indicator,
-            field: views.field,
-            keyboard: views.keyboard,
-            on_back: cx.listener(InkPaperApp::activate_back),
-        })
-        .into_any_element()
+        WifiPasswordScreen::builder()
+            .ssid(entry.ssid())
+            .battery(app.battery_indicator)
+            .field(views.field)
+            .keyboard(views.keyboard)
+            .on_back(cx.listener(InkPaperApp::activate_back))
+            .build()
+            .into_any_element()
     }
 }

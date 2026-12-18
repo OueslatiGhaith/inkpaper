@@ -50,11 +50,11 @@ impl RenderOnce for PopupMenu<'_> {
             .into_iter()
             .enumerate()
             .map(move |(index, item)| {
-                PopupMenuRow::from(PopupMenuRowProps {
-                    index,
-                    item,
-                    on_item,
-                })
+                PopupMenuRow::builder()
+                    .index(index)
+                    .item(item)
+                    .on_item(on_item)
+                    .build()
             });
         let items = div().w_full().flex().flex_col().children(rows);
 

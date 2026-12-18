@@ -257,23 +257,10 @@ fn rsx_supports_image_filters() {
     assert_into_element(tree);
 }
 
+#[component]
 struct TestCard<'a> {
     title: &'a str,
     width: Pixels,
-}
-
-struct TestCardProps<'a> {
-    title: &'a str,
-    width: Pixels,
-}
-
-impl<'a> From<TestCardProps<'a>> for TestCard<'a> {
-    fn from(props: TestCardProps<'a>) -> Self {
-        Self {
-            title: props.title,
-            width: props.width,
-        }
-    }
 }
 
 impl RenderOnce for TestCard<'_> {
@@ -571,13 +558,21 @@ struct TestPanel<C = NoChildren> {
     children: C,
 }
 
-struct TestPanelProps {}
+struct TestPanelBuilder;
 
-impl From<TestPanelProps> for TestPanel<NoChildren> {
-    fn from(_: TestPanelProps) -> Self {
-        Self {
+impl TestPanelBuilder {
+    fn build(self) -> TestPanel<NoChildren> {
+        TestPanel {
             children: NoChildren,
         }
+    }
+}
+
+impl Component for TestPanel<NoChildren> {
+    type Builder = TestPanelBuilder;
+
+    fn builder() -> Self::Builder {
+        TestPanelBuilder
     }
 }
 

@@ -5,8 +5,8 @@ use inkpaper_ui::prelude::*;
 use crate::{
     BatteryStatus, ClockStatus, FrontlightState,
     components::{
-        drawer_handle::{DrawerHandle, DrawerHandleProps},
-        slider::{Slider, SliderProps, SliderScrubEvent},
+        drawer_handle::DrawerHandle,
+        slider::{Slider, SliderScrubEvent},
     },
 };
 

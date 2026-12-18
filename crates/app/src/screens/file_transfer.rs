@@ -4,9 +4,9 @@ use crate::{
     FileTransferStatus, InkPaperApp,
     app::{Back, Exit, ScreenInput, ScreenLifecycle, ScreenView},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator, TitleHeader, TitleHeaderProps},
+        header::{BackHeader, BatteryIndicator, TitleHeader},
         icon::IconKind,
-        transfer_mode_row::{TransferModeRow, TransferModeRowProps},
+        transfer_mode_row::TransferModeRow,
     },
 };
 
@@ -139,12 +139,12 @@ impl ScreenView for FileTransferRoute {
         app: &'a InkPaperApp,
         cx: &mut Context<'_, InkPaperApp>,
     ) -> AnyElement<'a> {
-        FileTransferScreen::from(FileTransferScreenProps {
-            status: app.file_transfer.status(),
-            battery: app.battery_indicator,
-            on_back: cx.listener(InkPaperApp::activate_back),
-            on_usb_drive: cx.listener(InkPaperApp::activate_usb_drive),
-        })
-        .into_any_element()
+        FileTransferScreen::builder()
+            .status(app.file_transfer.status())
+            .battery(app.battery_indicator)
+            .on_back(cx.listener(InkPaperApp::activate_back))
+            .on_usb_drive(cx.listener(InkPaperApp::activate_usb_drive))
+            .build()
+            .into_any_element()
     }
 }

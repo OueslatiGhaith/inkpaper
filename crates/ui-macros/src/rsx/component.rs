@@ -1,6 +1,6 @@
-use proc_macro2::{Span, TokenStream};
-use quote::{format_ident, quote};
-use syn::Path;
+use proc_macro2::TokenStream;
+use quote::{quote, quote_spanned};
+use syn::{Path, spanned::Spanned};
 
 use crate::rsx::RsxElement;
 
@@ -27,19 +27,21 @@ pub(super) fn expand_component(
     element: &RsxElement,
     children: Option<TokenStream>,
 ) -> syn::Result<TokenStream> {
+    let name_span = element.name().span();
     let component = parse_component_path(element)?;
-    let props_type = component_props_path(&component)?;
     let props = parse_component_props(element)?;
-    let names = props.iter().map(|prop| &prop.name);
-    let values = props.iter().map(|prop| prop.value);
 
-    let component = quote! {
-        #component::from(
-            #props_type {
-                #( #names: #values, )*
-            }
-        )
+    let mut builder = quote_spanned! { name_span =>
+        <#component as ::inkpaper_ui::Component>::builder()
     };
+
+    for prop in props {
+        let name = &prop.name;
+        let value = prop.value;
+        builder = quote! { #builder.#name(#value) };
+    }
+
+    let component = quote_spanned! { name_span => #builder.build() };
 
     match children {
         Some(children) => {
@@ -51,28 +53,18 @@ pub(super) fn expand_component(
 
 fn parse_component_path(element: &RsxElement) -> syn::Result<Path> {
     let name = element.name().to_string();
+    let span = element.name().span();
 
-    syn::parse_str::<Path>(&name).map_err(|error| {
+    let mut path = syn::parse_str::<Path>(&name).map_err(|error| {
         syn::Error::new_spanned(
             element,
             format!("invalid custom component path `{name}`: {error}"),
         )
-    })
-}
+    })?;
 
-fn component_props_path(component: &Path) -> syn::Result<Path> {
-    let mut props = component.clone();
+    for segment in &mut path.segments {
+        segment.ident.set_span(span);
+    }
 
-    let Some(segment) = props.segments.last_mut() else {
-        return Err(syn::Error::new(
-            Span::call_site(),
-            "component path cannot be empty",
-        ));
-    };
-
-    let name = format!("{}Props", segment.ident);
-
-    segment.ident = format_ident!("{}", name, span = segment.ident.span(),);
-
-    Ok(props)
+    Ok(path)
 }

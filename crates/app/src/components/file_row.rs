@@ -1,6 +1,6 @@
 use inkpaper_ui::prelude::*;
 
-use crate::components::icon::{Icon, IconKind, IconProps};
+use crate::components::icon::{Icon, IconKind};
 
 pub(crate) const FILE_ROW_HEIGHT: i32 = 64;
 

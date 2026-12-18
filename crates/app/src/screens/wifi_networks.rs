@@ -6,12 +6,10 @@ use crate::{
     InkPaperApp, WifiScanStatus,
     app::{Back, Entry, Exit, ScreenInput, ScreenLifecycle, ScreenView, SideButton},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        page_number::{PageNumber, PageNumberProps},
-        popup_menu::{MenuItem, PopupMenu, PopupMenuProps},
-        settings_row::{
-            LIST_ROW_HEIGHT, ListRow, ListRowProps, SettingsValueRow, SettingsValueRowProps,
-        },
+        header::{BackHeader, BatteryIndicator},
+        page_number::PageNumber,
+        popup_menu::{MenuItem, PopupMenu},
+        settings_row::{LIST_ROW_HEIGHT, ListRow, SettingsValueRow},
     },
     input::LongPressEvent,
     paging::{self, PageTurn, Pager},
@@ -103,9 +101,9 @@ impl RenderOnce for WifiNetworksScreen<'_> {
         };
 
         let menu = self.menu.map(|menu| {
-            PopupMenu::from(PopupMenuProps {
-                anchor_y: menu.top,
-                items: vec![
+            PopupMenu::builder()
+                .anchor_y(menu.top)
+                .items(vec![
                     MenuItem {
                         label: if menu.connected {
                             "Disconnect"
@@ -126,10 +124,10 @@ impl RenderOnce for WifiNetworksScreen<'_> {
                         label: "Forget",
                         value: "",
                     },
-                ],
-                on_item: self.on_menu_item,
-                on_dismiss: self.on_dismiss_menu,
-            })
+                ])
+                .on_item(self.on_menu_item)
+                .on_dismiss(self.on_dismiss_menu)
+                .build()
         });
 
         // a running scan can't be started again
@@ -204,13 +202,13 @@ impl RenderOnce for NetworkList<'_> {
 
         // every row shares one listener per event; the row's id says which
         let rows = self.rows.into_iter().map(move |row| {
-            let item = SettingsValueRow::from(SettingsValueRowProps {
-                id: ("wifi-network", row.index),
-                label: row.ssid.into(),
-                value: row.value.into(),
-                selected: false,
-                on_activate: Some(on_network),
-            });
+            let item = SettingsValueRow::builder()
+                .id(("wifi-network", row.index))
+                .label(row.ssid.into())
+                .value(row.value.into())
+                .selected(false)
+                .on_activate(Some(on_network))
+                .build();
 
             // only saved networks have a menu
             div()
@@ -396,22 +394,22 @@ impl Render for WifiNetworksView {
         let network_count = networks.len();
         self.network_count = network_count;
 
-        WifiNetworksScreen::from(WifiNetworksScreenProps {
-            rows,
-            empty: network_count == 0,
-            menu,
-            on_network: cx.listener(Self::activate_network),
-            on_hold_network: cx.listener(Self::long_press_network),
-            on_menu_item: cx.listener(Self::activate_menu_item),
-            on_dismiss_menu: cx.listener(Self::activate_dismiss_menu),
-            scan: app.wifi.scan_status(),
-            revision: app.wifi.revision(),
-            page,
-            page_count: Pager::page_count(network_count, ROWS_PER_PAGE),
-            battery: app.battery_indicator,
-            on_back: cx.listener(Self::activate_back),
-            on_scan: cx.listener(Self::activate_scan),
-        })
+        WifiNetworksScreen::builder()
+            .rows(rows)
+            .empty(network_count == 0)
+            .menu(menu)
+            .on_network(cx.listener(Self::activate_network))
+            .on_hold_network(cx.listener(Self::long_press_network))
+            .on_menu_item(cx.listener(Self::activate_menu_item))
+            .on_dismiss_menu(cx.listener(Self::activate_dismiss_menu))
+            .scan(app.wifi.scan_status())
+            .revision(app.wifi.revision())
+            .page(page)
+            .page_count(Pager::page_count(network_count, ROWS_PER_PAGE))
+            .battery(app.battery_indicator)
+            .on_back(cx.listener(Self::activate_back))
+            .on_scan(cx.listener(Self::activate_scan))
+            .build()
     }
 }
 

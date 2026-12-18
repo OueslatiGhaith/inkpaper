@@ -4,7 +4,7 @@ use inkpaper_ui::prelude::*;
 
 use crate::{
     BookProgress,
-    components::icon::{Icon, IconKind, IconProps},
+    components::icon::{Icon, IconKind},
 };
 
 #[component]

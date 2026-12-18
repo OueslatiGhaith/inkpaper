@@ -5,7 +5,7 @@ use crate::{
     browser::BrowserState,
     components::header::BatteryIndicator,
     components::{
-        control_center::{ControlCenter, ControlCenterProps, FrontlightPanel},
+        control_center::{ControlCenter, FrontlightPanel},
         reader_menu::ReaderDrawer,
         toast::{Toast, ToastId, ToastLayer},
     },
@@ -15,7 +15,7 @@ use crate::{
     reading_history::ReadingHistoryState,
     screens::{
         reader::ReaderBatteryIcon,
-        sleep::{SleepScreen, SleepScreenProps},
+        sleep::SleepScreen,
     },
     system::{BatteryState, RtcState},
     wifi::WifiState,

@@ -1,6 +1,6 @@
 use inkpaper_ui::prelude::*;
 
-use crate::components::icon::{Icon, IconKind, IconProps};
+use crate::components::icon::{Icon, IconKind};
 
 #[component]
 pub(crate) struct HomeMenu {

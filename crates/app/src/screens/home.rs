@@ -4,9 +4,9 @@ use crate::{
     InkPaperApp, ReadingHistoryEntry,
     app::{Entry, ScreenInput, ScreenLifecycle, ScreenView},
     components::{
-        current_book_card::{CurrentBookCard, CurrentBookCardProps},
-        header::{BatteryIndicator, HomeHeader, HomeHeaderProps},
-        home_menu::{HomeMenu, HomeMenuProps},
+        current_book_card::CurrentBookCard,
+        header::{BatteryIndicator, HomeHeader},
+        home_menu::HomeMenu,
     },
 };
 
@@ -82,19 +82,20 @@ impl ScreenView for HomeRoute {
         app: &'a InkPaperApp,
         cx: &mut Context<'_, InkPaperApp>,
     ) -> AnyElement<'a> {
-        HomeScreen::from(HomeScreenProps {
-            current_book: app.reading_history.current(),
-            cover: app
-                .reading_history
-                .current()
-                .and_then(|book| app.cover.source(book.path())),
-            battery: app.battery_indicator,
-            on_current_book: cx.listener(InkPaperApp::activate_current_book),
-            on_browse_files: cx.listener(InkPaperApp::show_browse_files),
-            on_recent_books: cx.listener(InkPaperApp::show_recent_books),
-            on_file_transfer: cx.listener(InkPaperApp::show_file_transfer),
-            on_settings: cx.listener(InkPaperApp::show_settings),
-        })
-        .into_any_element()
+        HomeScreen::builder()
+            .current_book(app.reading_history.current())
+            .cover(
+                app.reading_history
+                    .current()
+                    .and_then(|book| app.cover.source(book.path())),
+            )
+            .battery(app.battery_indicator)
+            .on_current_book(cx.listener(InkPaperApp::activate_current_book))
+            .on_browse_files(cx.listener(InkPaperApp::show_browse_files))
+            .on_recent_books(cx.listener(InkPaperApp::show_recent_books))
+            .on_file_transfer(cx.listener(InkPaperApp::show_file_transfer))
+            .on_settings(cx.listener(InkPaperApp::show_settings))
+            .build()
+            .into_any_element()
     }
 }

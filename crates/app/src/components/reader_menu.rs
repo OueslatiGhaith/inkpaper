@@ -5,9 +5,9 @@ use inkpaper_ui::prelude::*;
 use crate::{
     InkPaperApp,
     components::{
-        drawer_handle::{DrawerHandle, DrawerHandleProps},
-        option_picker::{OptionPicker, OptionPickerProps},
-        settings_row::{ListRow, ListRowProps},
+        drawer_handle::DrawerHandle,
+        option_picker::OptionPicker,
+        settings_row::ListRow,
     },
     reader::{TextSetting, TextSettings},
 };
@@ -54,16 +54,16 @@ impl RenderOnce for ReaderMenu {
             .iter()
             .enumerate()
             .map(move |(index, &setting)| {
-                TextRow::from(TextRowProps {
-                    index,
-                    label: setting.label(),
-                    value: if setting == TextSetting::Font {
+                TextRow::builder()
+                    .index(index)
+                    .label(setting.label())
+                    .value(if setting == TextSetting::Font {
                         font_name.clone()
                     } else {
                         setting.value(text)
-                    },
-                    on_activate: on_text_row,
-                })
+                    })
+                    .on_activate(on_text_row)
+                    .build()
             });
         let text_rows = div().w_full().flex().flex_col().children(text_rows);
 
@@ -286,34 +286,38 @@ impl Render for ReaderDrawer {
         let links = app.reader.page_link_labels();
         let has_links = !links.is_empty();
 
-        let menu = ReaderMenu::from(ReaderMenuProps {
-            tab: self.tab,
-            text,
-            font_name: app.reader_font_name(),
-            on_close: cx.listener(Self::activate_close),
-            on_text_tab: cx.listener(Self::activate_text_tab),
-            on_more_tab: cx.listener(Self::activate_more_tab),
-            on_text_row: cx.listener(Self::activate_text_row),
-            on_select_chapter: cx.listener(Self::activate_select_chapter),
-            has_links,
-            on_links: cx.listener(Self::activate_links),
-        });
+        let menu = ReaderMenu::builder()
+            .tab(self.tab)
+            .text(text)
+            .font_name(app.reader_font_name())
+            .on_close(cx.listener(Self::activate_close))
+            .on_text_tab(cx.listener(Self::activate_text_tab))
+            .on_more_tab(cx.listener(Self::activate_more_tab))
+            .on_text_row(cx.listener(Self::activate_text_row))
+            .on_select_chapter(cx.listener(Self::activate_select_chapter))
+            .has_links(has_links)
+            .on_links(cx.listener(Self::activate_links))
+            .build();
 
         let picker = match picker {
-            Some(DrawerPicker::Text(setting)) => Some(OptionPicker::from(OptionPickerProps {
-                title: setting.label(),
-                options: setting.options(),
-                selected: setting.selected(text),
-                on_option: cx.listener(Self::activate_option),
-                on_dismiss: cx.listener(Self::activate_dismiss_picker),
-            })),
-            Some(DrawerPicker::Links) => Some(OptionPicker::from(OptionPickerProps {
-                title: "Links and footnotes",
-                options: links,
-                selected: None,
-                on_option: cx.listener(Self::activate_option),
-                on_dismiss: cx.listener(Self::activate_dismiss_picker),
-            })),
+            Some(DrawerPicker::Text(setting)) => Some(
+                OptionPicker::builder()
+                    .title(setting.label())
+                    .options(setting.options())
+                    .selected(setting.selected(text))
+                    .on_option(cx.listener(Self::activate_option))
+                    .on_dismiss(cx.listener(Self::activate_dismiss_picker))
+                    .build(),
+            ),
+            Some(DrawerPicker::Links) => Some(
+                OptionPicker::builder()
+                    .title("Links and footnotes")
+                    .options(links)
+                    .selected(None)
+                    .on_option(cx.listener(Self::activate_option))
+                    .on_dismiss(cx.listener(Self::activate_dismiss_picker))
+                    .build(),
+            ),
             None => None,
         };
 

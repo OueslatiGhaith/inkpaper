@@ -7,7 +7,7 @@ use crate::{
     app::{Exit, ScreenInput, ScreenLifecycle, ScreenView, SideButton},
     components::{
         header::battery_icon,
-        icon::{Icon, IconKind, IconProps},
+        icon::{Icon, IconKind},
         reader_menu::ReaderDrawer,
     },
     dictionaries::LookupState,
@@ -69,11 +69,11 @@ impl RenderOnce for ReaderScreen<'_> {
             .into_iter()
             .enumerate()
             .map(move |(index, bounds)| {
-                LinkBox::from(LinkBoxProps {
-                    index,
-                    bounds,
-                    on_activate: on_link,
-                })
+                LinkBox::builder()
+                    .index(index)
+                    .bounds(bounds)
+                    .on_activate(on_link)
+                    .build()
             });
         let link_boxes = div().absolute().left(px(0)).top(px(0)).children(link_boxes);
 
@@ -444,19 +444,23 @@ fn definition_card<'a>(
         DEFINITION_CARD_TOPS.1
     };
 
-    Some(DefinitionCard::from(DefinitionCardProps {
-        top,
-        title,
-        page_canvas: page
-            .is_some()
-            .then(|| cx.canvas(|app: &InkPaperApp, paint| app.paint_definition_page(paint))),
-        message,
-        page_label: page
-            .filter(|&(_, _, count)| count > 1)
-            .map(|(_, index, count)| format!("{}/{count}", index + 1)),
-        on_page: cx.listener(InkPaperApp::activate_definition_page),
-        on_dismiss: cx.listener(InkPaperApp::activate_close_definition),
-    }))
+    Some(
+        DefinitionCard::builder()
+            .top(top)
+            .title(title)
+            .page_canvas(
+                page.is_some()
+                    .then(|| cx.canvas(|app: &InkPaperApp, paint| app.paint_definition_page(paint))),
+            )
+            .message(message)
+            .page_label(
+                page.filter(|&(_, _, count)| count > 1)
+                    .map(|(_, index, count)| format!("{}/{count}", index + 1)),
+            )
+            .on_page(cx.listener(InkPaperApp::activate_definition_page))
+            .on_dismiss(cx.listener(InkPaperApp::activate_close_definition))
+            .build(),
+    )
 }
 
 #[component]
@@ -509,18 +513,18 @@ impl ScreenView for ReaderRoute {
             .is_some()
             .then(|| cx.canvas(|app: &InkPaperApp, paint| app.paint_reader_page(paint)));
 
-        ReaderScreen::from(ReaderScreenProps {
-            title: app.reader.title(),
-            creator: app.reader.creator(),
-            detail: app.reader.detail(),
-            path: app.reader.path(),
-            page_canvas,
-            page_label: app.reader.page_label(),
-            progress_label: app.reader.progress_label(),
-            battery: app.reader_battery_icon,
-            menu_open: app.reader.menu_open(),
-            page: app.reader.text_settings().margin().page_bounds(),
-            links: {
+        ReaderScreen::builder()
+            .title(app.reader.title())
+            .creator(app.reader.creator())
+            .detail(app.reader.detail())
+            .path(app.reader.path())
+            .page_canvas(page_canvas)
+            .page_label(app.reader.page_label())
+            .progress_label(app.reader.progress_label())
+            .battery(app.reader_battery_icon)
+            .menu_open(app.reader.menu_open())
+            .page(app.reader.text_settings().margin().page_bounds())
+            .links({
                 let page = app.reader.text_settings().margin().page_bounds();
 
                 app.reader
@@ -528,15 +532,15 @@ impl ScreenView for ReaderRoute {
                     .into_iter()
                     .map(|(bounds, _)| link_box(bounds, page))
                     .collect()
-            },
-            on_link: cx.listener(InkPaperApp::activate_reader_link),
-            definition: definition_card(app, cx),
-            menu: app.reader_menu,
-            on_close_menu: cx.listener(InkPaperApp::activate_close_reader_menu),
-            on_previous_page: cx.listener(InkPaperApp::activate_previous_reader_page),
-            on_open_menu: cx.listener(InkPaperApp::activate_open_reader_menu),
-            on_next_page: cx.listener(InkPaperApp::activate_next_reader_page),
-        })
-        .into_any_element()
+            })
+            .on_link(cx.listener(InkPaperApp::activate_reader_link))
+            .definition(definition_card(app, cx))
+            .menu(app.reader_menu)
+            .on_close_menu(cx.listener(InkPaperApp::activate_close_reader_menu))
+            .on_previous_page(cx.listener(InkPaperApp::activate_previous_reader_page))
+            .on_open_menu(cx.listener(InkPaperApp::activate_open_reader_menu))
+            .on_next_page(cx.listener(InkPaperApp::activate_next_reader_page))
+            .build()
+            .into_any_element()
     }
 }

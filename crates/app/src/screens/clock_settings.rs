@@ -5,9 +5,9 @@ use crate::{
     ClockSyncStatus, InkPaperApp, UtcOffset,
     app::{Entry, Exit, ScreenInput, ScreenLifecycle, ScreenView, ScreenViews},
     components::{
-        header::{BackHeader, BackHeaderProps, BatteryIndicator},
-        settings_row::{ListRow, ListRowProps, SettingsValueRow, SettingsValueRowProps},
-        slider::{Slider, SliderPhase, SliderProps, SliderScrubEvent},
+        header::{BackHeader, BatteryIndicator},
+        settings_row::{ListRow, SettingsValueRow},
+        slider::{Slider, SliderPhase, SliderScrubEvent},
     },
 };
 
@@ -206,15 +206,15 @@ impl ScreenView for ClockSettingsRoute {
             return div().into_any_element();
         };
 
-        ClockSettingsScreen::from(ClockSettingsScreenProps {
-            network: app.wifi.saved().connected().map(|network| network.ssid()),
-            battery: app.battery_indicator,
-            timezone,
-            sync: app.clock.sync_status(),
-            on_back: cx.listener(InkPaperApp::activate_back),
-            on_sync: cx.listener(InkPaperApp::activate_sync_clock),
-            on_wifi: cx.listener(InkPaperApp::show_wifi_networks),
-        })
-        .into_any_element()
+        ClockSettingsScreen::builder()
+            .network(app.wifi.saved().connected().map(|network| network.ssid()))
+            .battery(app.battery_indicator)
+            .timezone(timezone)
+            .sync(app.clock.sync_status())
+            .on_back(cx.listener(InkPaperApp::activate_back))
+            .on_sync(cx.listener(InkPaperApp::activate_sync_clock))
+            .on_wifi(cx.listener(InkPaperApp::show_wifi_networks))
+            .build()
+            .into_any_element()
     }
 }
